@@ -7,6 +7,8 @@ import {
   MIC_GRAB_PROMPTS,
   TRUTH_PROMPTS,
   DARE_PROMPTS,
+  EMOJI_QUIZ_BANK,
+  BESTIE_QUESTIONS,
 } from '../store.js';
 
 export const GAME_MODES = {
@@ -18,6 +20,9 @@ export const GAME_MODES = {
   truthdare: { id: 'truthdare', label: 'Truth or Dare', icon: '🎯', minPlayers: 2, maxPlayers: 12 },
   wordchain: { id: 'wordchain', label: 'Word Chain', icon: '🔤', minPlayers: 2, maxPlayers: 10 },
   ludo: { id: 'ludo', label: 'Quick Ludo', icon: '🎲', minPlayers: 2, maxPlayers: 4 },
+  emojiquiz: { id: 'emojiquiz', label: 'Emoji Quiz', icon: '🎬', minPlayers: 1, maxPlayers: 12 },
+  bestie: { id: 'bestie', label: 'Bestie Match', icon: '💖', minPlayers: 2, maxPlayers: 12 },
+  luckywheel: { id: 'luckywheel', label: 'Lucky Spin', icon: '🎡', minPlayers: 1, maxPlayers: 12 },
 };
 
 export const rooms = new Map();
@@ -56,6 +61,8 @@ export function createRoom({
     players: new Map(),
     bots: [],
     chat: [],
+    raisedHands: [],
+    themeMood: 'sakura',
     giftVolume: 0,
     game: createInitialGameState(validMode),
     createdAt: Date.now(),
@@ -116,6 +123,7 @@ export function serializeRoomPublic(room) {
         level: u ? computeUserLevel(u).level : 1,
         activeFrame: u?.activeFrame || null,
         activeBubble: u?.activeBubble || null,
+        titleBadge: u?.titleBadge || null,
         hasVipEntry: Boolean(u?.hasVipEntry),
         isBot: false,
         isHost: p.uid === room.hostUid,
@@ -202,8 +210,26 @@ export function serializeRoomPublic(room) {
     publicGame.ludo = room.game.ludoData;
   }
 
+  if (room.game.mode === 'emojiquiz' && room.game.emojiQuizData) {
+    publicGame.emojiquiz = {
+      emojis: room.game.emojiQuizData.emojis,
+      hint: room.game.emojiQuizData.hint,
+      revealedAnswer: room.game.status === 'ended' ? room.game.emojiQuizData.answer : null,
+    };
+  }
+
+  if (room.game.mode === 'bestie' && room.game.bestieData) {
+    publicGame.bestie = room.game.bestieData;
+  }
+
+  if (room.game.mode === 'luckywheel' && room.game.wheelData) {
+    publicGame.luckywheel = room.game.wheelData;
+  }
+
   return {
     ...serializeRoomSummary(room),
+    themeMood: room.themeMood || 'sakura',
+    raisedHands: room.raisedHands || [],
     seats: room.seats.map((seat) => ({
       ...seat,
       occupant: seat.uid ? participantByUid[seat.uid] || null : null,
@@ -394,6 +420,35 @@ export function startGame(room, io) {
       lastRoll: null,
     };
     addSystemMessage(room, `🎲 Quick Ludo shuru! ${activeUids[0]} ki baari hai — Dice roll karein (Goal: 20)!`);
+  } else if (room.mode === 'emojiquiz') {
+    const q = pickRandom(EMOJI_QUIZ_BANK);
+    room.game.phase = 'guessing';
+    room.game.emojiQuizData = { emojis: q.emojis, answer: q.answer, hint: q.hint };
+    addSystemMessage(room, `🎬 Emoji Quiz: ${q.emojis} (Hint: ${q.hint}) — Chat me sahi jawab likho!`);
+  } else if (room.mode === 'bestie') {
+    const pair = uids.slice(0, 2);
+    room.game.phase = 'answering';
+    room.game.bestieData = {
+      pairUids: pair,
+      questions: BESTIE_QUESTIONS,
+      answers: Object.fromEntries(pair.map((u) => [u, []])),
+      scorePercent: null,
+    };
+    if (room.bots.some((b) => pair.includes(b.uid))) {
+      for (const b of room.bots) {
+        if (pair.includes(b.uid)) {
+          room.game.bestieData.answers[b.uid] = BESTIE_QUESTIONS.map(() => (Math.random() > 0.5 ? 'a' : 'b'));
+        }
+      }
+    }
+    addSystemMessage(room, `💖 Bestie Vibe Match shuru! ${pair.join(' & ')} 3 fun sawalon ke jawab dein!`);
+  } else if (room.mode === 'luckywheel') {
+    room.game.phase = 'ready';
+    room.game.wheelData = {
+      segments: ['+50 🪙', '+100 🪙', 'Rose Gift 🌹', 'Truth/Dare 🎯', '2x Luck ⭐', '+25 🪙'],
+      lastSpin: null,
+    };
+    addSystemMessage(room, `🎡 Lucky Spin Wheel ready hai — Spin dabao aur prize jeeto!`);
   } else {
     room.game.phase = 'hangout';
     addSystemMessage(room, `🎙️ Voice Lounge active hai! Mic seat lekar baat shuru karein.`);

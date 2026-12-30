@@ -192,6 +192,15 @@ function renderDashboard(data) {
       loadOverview();
     };
   });
+
+  const promosEl = document.getElementById('admin-promos-list');
+  if (promosEl) {
+    promosEl.innerHTML = (data.promoCodes || [])
+      .map(
+        (p) => `<div class="kpi-card"><strong>🎟️ ${escapeHtml(p.code)}</strong><div class="muted">🪙 ${p.coins} • Used ${p.usedBy?.length || 0}/${p.maxUses}</div></div>`
+      )
+      .join('');
+  }
 }
 
 function renderUsersTable() {
@@ -265,6 +274,18 @@ document.getElementById('btn-logout-admin').onclick = () => {
 
 document.getElementById('btn-refresh-admin').onclick = loadOverview;
 document.getElementById('admin-user-search').oninput = renderUsersTable;
+
+document.getElementById('btn-create-promo').onclick = async () => {
+  const code = document.getElementById('promo-code-new').value.trim();
+  const coins = Number(document.getElementById('promo-coins-new').value);
+  const maxUses = Number(document.getElementById('promo-uses-new').value) || 100;
+  if (!code || !coins) return toast('Code aur coins daalein.');
+  await adminApi('/admin/promos', { method: 'POST', body: { code, coins, maxUses } });
+  document.getElementById('promo-code-new').value = '';
+  document.getElementById('promo-coins-new').value = '';
+  toast('Promo code created!');
+  loadOverview();
+};
 
 document.getElementById('btn-create-player').onclick = async () => {
   try {

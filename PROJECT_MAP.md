@@ -19,6 +19,7 @@
 | Local Path | Drive File / Folder ID | Role & Responsibilities |
 |---|---|---|
 | `PROJECT_MAP.md` | `11CMcmtNGYPlZ6SyZer3Z68QnPewZIZdR` | Master architecture map & AI handoff guide |
+| `IDEAS_ROADMAP.md` | *(in repo & Drive)* | 20 Creative Ideas list (15 built live + 5 next-wave ideas) |
 | `README.md` | `1D9aeNiqSlAZRcT6f9Uq0EU_SGniKeP1P` | Local run instructions (`npm start`) |
 | `ZERO_BUDGET_GUIDE.md` | `1e_ATeDxSBdSQOouYImi03zSeJB1oKvPN` | ₹0 stack choices, Cloudflare Tunnel HTTPS, free TURN/hosting |
 | `weplay-research.md` | `13dvTH2wzeJ7rQHTxm8_Sa5KJzt6nerCi` | Initial WePlay gameplay, search & architecture research |
@@ -88,14 +89,17 @@ flowchart TD
   - `POST /api/admin/login`, `GET /api/admin/overview`, `POST /api/admin/settings`, `POST/DELETE /api/admin/gifts`, `POST /api/admin/users`, `POST /api/admin/users/:uid/coins`, `POST /api/admin/users/:uid/points`, `POST /api/admin/users/:uid/send-gift`, `POST /api/admin/orders/:orderId/approve|reject`, `POST /api/admin/payouts/:id/approve|reject`
 
 ### Key Socket.IO Events (`server.js`)
-- **Room & Voice:** `room:join`, `room:leave`, `room:add-bot`, `room:kick`, `seat:take`, `seat:leave`, `seat:mute`, `seat:lock`, `seat:force-mute`, `voice:speaking`, `webrtc:offer`, `webrtc:answer`, `webrtc:ice`, `vip:entry`, `sound:effect`
+- **Room & Voice:** `room:join`, `room:leave`, `room:add-bot`, `room:kick`, `seat:take`, `seat:leave`, `seat:mute`, `seat:lock`, `seat:force-mute`, `voice:speaking`, `webrtc:offer`, `webrtc:answer`, `webrtc:ice`, `vip:entry`, `sound:effect`, `room:react`, `room:theme`, `room:raise-hand`, `global:marquee`
 - **Chat, DM & Gifts:** `chat:send`, `dm:message`, `gift:send` (`gift:effect`)
-- **Games:** `game:start`, `game:secret`, `draw:stroke`, `draw:clear`, `game:spy:clue`, `game:spy:vote`, `game:micgrab:buzz`, `game:micgrab:vote`, `game:werewolf:move`, `game:werewolf:task`, `game:werewolf:kill`, `game:werewolf:meeting`, `game:werewolf:vote`, `game:truthdare:pick`, `game:truthdare:complete`, `game:wordchain:submit`, `game:ludo:roll`
+- **Games:** `game:start`, `game:secret`, `draw:stroke`, `draw:clear`, `game:spy:clue`, `game:spy:vote`, `game:micgrab:buzz`, `game:micgrab:vote`, `game:werewolf:move`, `game:werewolf:task`, `game:werewolf:kill`, `game:werewolf:meeting`, `game:werewolf:vote`, `game:truthdare:pick`, `game:truthdare:complete`, `game:wordchain:submit`, `game:ludo:roll`, `game:bestie:answer`, `game:wheel:spin`
 
 ---
 
 ## 4. What Is Already Built (Verified Working)
-- [x] Mobile-first Player SPA (`Party`, `Social`, `Profile`) + Live Room overlay
+- [x] **Vibrant Sakura Girlish-Chic Glassmorphic UI (`🌸 Sakura` / `🌙 Midnight` toggle):** Rose-pink/lavender glass cards, animated equalizer bars, floating heart/petal reactions, room mood backgrounds (`sakura`, `lavender`, `neon`, `starlight`), and global luxury gift marquee
+- [x] **10 Playable Mini-Games + Voice Lounge:** `Who's the Spy`, `Space Werewolf` (2D ship map), `Mic Grab`, `Draw & Guess` (5-color canvas), `Truth or Dare`, `Word Chain`, `Quick Ludo`, `Emoji Quiz`, `Bestie Match`, `Lucky Spin`
+- [x] **Promo Redeem Codes (`ANYONE50`, `QUEEN100`):** Player redeem UI + `/admin` Promo Code creator (`POST /api/admin/promos`)
+- [x] **Cute Cosmetics & Gifts:** `Sakura Rose`, `Pink Bouquet`, `Crystal Butterfly`, `Plush Teddy`, `Diamond Ring`, `Rainbow Unicorn`, `Private Jet`, `Sakura Castle` + `Sakura Frame`, `Lavender Bubble`, `Rose Queen Title`
 - [x] Separate Owner-Only Admin Login Portal at `/admin` (live online users count, all IDs table, coin/point grants, gift activity ledger, gift catalog manager, STUN/TURN & reward settings)
 - [x] WePlay-style Tiered Gift System (`20` to `10,000` coins: Rose, Bouquet, Love Bird, Gold Mic, Party Crown, Super Car, Private Plane, Royal Castle + `x1/x5/x10` combo + luxury full-screen animations + Charm & Points)
 - [x] 8-seat Voice Stage with WebRTC audio, speaking ring detector, DSP (`echoCancellation`, `noiseSuppression`, `autoGainControl`), Push-to-Talk (`PTT`), and Host moderation (`force-mute`, `kick`)

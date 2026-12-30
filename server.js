@@ -302,6 +302,20 @@ io.on('connection', (socket) => {
       }
     }
 
+    // Check Emoji Quiz auto-match
+    if (room.game.mode === 'emojiquiz' && room.game.status === 'active' && room.game.emojiQuizData) {
+      if (cleanText.toLowerCase() === room.game.emojiQuizData.answer.toLowerCase()) {
+        const reward = rewardWinners([activeUid]);
+        room.game.status = 'ended';
+        room.game.phase = 'ended';
+        room.game.winner = `🎬 ${user.name} ne sahi jawab "${room.game.emojiQuizData.answer}" diya! (+${reward} coins)`;
+        addSystemMessage(room, `🎉 ${user.name} ne Emoji Quiz jeet liya!`);
+        io.to(socket.id).emit('user:updated', getPublicUser(user));
+        emitRoomState(room);
+        return;
+      }
+    }
+
     const msg = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: 'user',
@@ -317,7 +331,7 @@ io.on('connection', (socket) => {
     io.to(room.roomId).emit('chat:message', msg);
   });
 
-  // Live Voice Soundboard Reactions
+  // Live Voice Soundboard Reactions & Floating Emojis & Room Moods
   socket.on('sound:effect', ({ soundId }) => {
     const room = rooms.get(activeRoomId);
     const user = store.users[activeUid];
@@ -325,6 +339,36 @@ io.on('connection', (socket) => {
     const allowed = ['clap', 'laugh', 'drum', 'alert'];
     if (!allowed.includes(soundId)) return;
     io.to(room.roomId).emit('sound:effect', { uid: user.uid, name: user.name, soundId });
+  });
+
+  socket.on('room:react', ({ emoji }) => {
+    const room = rooms.get(activeRoomId);
+    const user = store.users[activeUid];
+    if (!room || !user) return;
+    const allowed = ['💖', '🌸', '🔥', '😂', '✨', '👑'];
+    if (!allowed.includes(emoji)) return;
+    io.to(room.roomId).emit('room:react', { emoji, name: user.name });
+  });
+
+  socket.on('room:theme', ({ mood }) => {
+    const room = rooms.get(activeRoomId);
+    if (!room || activeUid !== room.hostUid) return;
+    if (['sakura', 'lavender', 'neon', 'starlight'].includes(mood)) {
+      room.themeMood = mood;
+      emitRoomState(room);
+    }
+  });
+
+  socket.on('room:raise-hand', () => {
+    const room = rooms.get(activeRoomId);
+    if (!room || !activeUid) return;
+    if (!room.raisedHands.includes(activeUid)) {
+      room.raisedHands.push(activeUid);
+      addSystemMessage(room, `✋ ${store.users[activeUid]?.name || activeUid} mic seat mang rahe hain!`);
+    } else {
+      room.raisedHands = room.raisedHands.filter((u) => u !== activeUid);
+    }
+    emitRoomState(room);
   });
 
   // Gift & Reward System (WePlay-style tiered + quantity combo)
@@ -394,6 +438,11 @@ io.on('connection', (socket) => {
       qty: cleanQty,
       totalCost,
     });
+    if (totalCost >= 2000) {
+      io.emit('global:marquee', {
+        text: `✨ ${sender.name} ne Room #${room.roomId} me ${targetName} ko ${cleanQty}x ${gift.icon} ${gift.name} bheja!`,
+      });
+    }
     addSystemMessage(
       room,
       `🎁 ${sender.name} ne ${targetName} ko ${cleanQty}x ${gift.icon} ${gift.name} (${totalCost} 🪙) bheja!`
@@ -764,6 +813,55 @@ io.on('connection', (socket) => {
       finished = applyRoll(ld.turnUid);
     }
 
+    emitRoomState(room);
+  });
+
+  // Bestie Vibe Match actions
+  socket.on('game:bestie:answer', ({ answers }) => {
+    const room = rooms.get(activeRoomId);
+    if (!room || room.game.mode !== 'bestie' || room.game.status !== 'active') return;
+    const bd = room.game.bestieData;
+    if (!bd.pairUids.includes(activeUid) || !Array.isArray(answers)) return;
+    bd.answers[activeUid] = answers.slice(0, bd.questions.length);
+
+    const [u1, u2] = bd.pairUids;
+    if (bd.answers[u1]?.length === bd.questions.length && bd.answers[u2]?.length === bd.questions.length) {
+      let matches = 0;
+      for (let i = 0; i < bd.questions.length; i++) {
+        if (bd.answers[u1][i] === bd.answers[u2][i]) matches++;
+      }
+      const pct = Math.round((matches / bd.questions.length) * 100);
+      bd.scorePercent = pct;
+      const reward = rewardWinners(bd.pairUids);
+      room.game.status = 'ended';
+      room.game.phase = 'ended';
+      room.game.winner = `💖 ${u1} & ${u2} Vibe Match: ${pct}%! (+${reward} coins)`;
+      addSystemMessage(room, `💖 Bestie Compatibility: ${pct}% match!`);
+    }
+    emitRoomState(room);
+  });
+
+  // Lucky Spin Wheel action
+  socket.on('game:wheel:spin', () => {
+    const room = rooms.get(activeRoomId);
+    if (!room || room.game.mode !== 'luckywheel' || room.game.status !== 'active') return;
+    const wd = room.game.wheelData;
+    const seg = wd.segments[Math.floor(Math.random() * wd.segments.length)];
+    const spinner = store.users[activeUid];
+    let bonus = 0;
+    if (seg.includes('+50')) bonus = 50;
+    if (seg.includes('+100')) bonus = 100;
+    if (seg.includes('+25')) bonus = 25;
+    if (spinner && bonus > 0) {
+      spinner.coins = (spinner.coins || 0) + bonus;
+      persistStore();
+      io.to(socket.id).emit('user:updated', getPublicUser(spinner));
+    }
+    wd.lastSpin = { uid: activeUid, name: spinner?.name || activeUid, prize: seg };
+    room.game.status = 'ended';
+    room.game.phase = 'ended';
+    room.game.winner = `🎡 ${spinner?.name || activeUid} jeete: ${seg}!`;
+    addSystemMessage(room, `🎡 Lucky Wheel landed on ${seg} for ${spinner?.name || activeUid}!`);
     emitRoomState(room);
   });
 

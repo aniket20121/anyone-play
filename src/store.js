@@ -11,14 +11,35 @@ const DB_PATH = path.join(DATA_DIR, 'anyone-play.db');
 export const onlineUids = new Map(); // uid -> Set(socketIds)
 
 export const DEFAULT_GIFTS = [
-  { id: 'rose', name: 'Rose Flower', icon: '🌹', cost: 20, diamonds: 16, tier: 'normal' },
-  { id: 'bouquet', name: 'Flower Bouquet', icon: '💐', cost: 50, diamonds: 40, tier: 'normal' },
+  { id: 'rose', name: 'Sakura Rose', icon: '🌹', cost: 20, diamonds: 16, tier: 'normal' },
+  { id: 'bouquet', name: 'Pink Bouquet', icon: '💐', cost: 50, diamonds: 40, tier: 'normal' },
+  { id: 'butterfly', name: 'Crystal Butterfly', icon: '🦋', cost: 75, diamonds: 60, tier: 'normal' },
   { id: 'bird', name: 'Love Bird', icon: '🕊️', cost: 100, diamonds: 80, tier: 'normal' },
+  { id: 'teddy', name: 'Plush Teddy', icon: '🧸', cost: 150, diamonds: 120, tier: 'mid' },
   { id: 'mic', name: 'Gold Mic', icon: '🎤', cost: 250, diamonds: 200, tier: 'mid' },
-  { id: 'crown', name: 'Party Crown', icon: '👑', cost: 500, diamonds: 400, tier: 'mid' },
-  { id: 'car', name: 'Super Car', icon: '🏎️', cost: 1000, diamonds: 800, tier: 'mid' },
-  { id: 'plane', name: 'Private Plane', icon: '✈️', cost: 5000, diamonds: 4000, tier: 'luxury' },
-  { id: 'castle', name: 'Royal Castle', icon: '🏰', cost: 10000, diamonds: 8000, tier: 'luxury' },
+  { id: 'crown', name: 'Queen Crown', icon: '👑', cost: 500, diamonds: 400, tier: 'mid' },
+  { id: 'car', name: 'Pink Roadster', icon: '🏎️', cost: 1000, diamonds: 800, tier: 'mid' },
+  { id: 'ring', name: 'Diamond Ring', icon: '💍', cost: 2000, diamonds: 1600, tier: 'luxury' },
+  { id: 'unicorn', name: 'Rainbow Unicorn', icon: '🦄', cost: 3500, diamonds: 2800, tier: 'luxury' },
+  { id: 'plane', name: 'Private Jet', icon: '✈️', cost: 5000, diamonds: 4000, tier: 'luxury' },
+  { id: 'castle', name: 'Sakura Castle', icon: '🏰', cost: 10000, diamonds: 8000, tier: 'luxury' },
+];
+
+export const EMOJI_QUIZ_BANK = [
+  { emojis: '🦁👑', answer: 'lion king', hint: 'Famous movie' },
+  { emojis: '☕🌧️🎶', answer: 'monsoon', hint: 'Rainy vibe' },
+  { emojis: '🍕🧀🔥', answer: 'pizza', hint: 'Cheesy food' },
+  { emojis: '🚀🌕👨‍🚀', answer: 'space', hint: 'Galaxy' },
+  { emojis: '💃🕺🎉', answer: 'party', hint: 'Celebration' },
+  { emojis: '🍦🍓☀️', answer: 'ice cream', hint: 'Sweet treat' },
+  { emojis: '🎧🎤🎶', answer: 'music', hint: 'Singing' },
+  { emojis: '🦋🌸✨', answer: 'spring', hint: 'Season of flowers' },
+];
+
+export const BESTIE_QUESTIONS = [
+  { q: 'Perfect hangout drink?', a: '☕ Coffee', b: '🍵 Masala Chai' },
+  { q: 'Weekend mood?', a: '💃 Party Night', b: '🎬 Cozy Movie' },
+  { q: 'Dream trip?', a: '🏔️ Mountains', b: '🏖️ Beach' },
 ];
 
 export const SPY_WORD_PAIRS = [
@@ -95,11 +116,15 @@ export const CHALLENGES_CATALOG = [
 ];
 
 export const SHOP_ITEMS = [
+  { id: 'frame-sakura', type: 'frame', name: 'Sakura Blossom Frame', icon: '🌸', cost: 150, style: 'sakura' },
   { id: 'frame-gold', type: 'frame', name: 'Gold Crown Frame', icon: '👑', cost: 200, style: 'gold' },
   { id: 'frame-neon', type: 'frame', name: 'Cyber Neon Frame', icon: '⚡', cost: 500, style: 'neon' },
   { id: 'vip-entry', type: 'vip', name: 'VIP Room Entry Banner', icon: '🌟', cost: 800, style: 'vip' },
-  { id: 'bubble-pink', type: 'bubble', name: 'Neon Pink Chat Bubble', icon: '💬', cost: 300, style: 'pink' },
+  { id: 'bubble-pink', type: 'bubble', name: 'Sakura Pink Chat Bubble', icon: '💬', cost: 250, style: 'pink' },
+  { id: 'bubble-lavender', type: 'bubble', name: 'Lavender Dream Bubble', icon: '💜', cost: 350, style: 'lavender' },
   { id: 'bubble-gold', type: 'bubble', name: 'Royal Gold Chat Bubble', icon: '✨', cost: 450, style: 'gold' },
+  { id: 'title-queen', type: 'title', name: '🌸 Rose Queen Title', icon: '🎀', cost: 300, style: '🌸 Rose Queen' },
+  { id: 'title-butterfly', type: 'title', name: '🦋 Social Butterfly Title', icon: '🦋', cost: 400, style: '🦋 Butterfly' },
 ];
 
 const INITIAL_STORE = {
@@ -125,6 +150,10 @@ const INITIAL_STORE = {
   coinOrders: [],
   payoutRequests: [],
   directMessages: {},
+  promoCodes: {
+    ANYONE50: { code: 'ANYONE50', coins: 50, maxUses: 500, usedBy: [] },
+    QUEEN100: { code: 'QUEEN100', coins: 100, maxUses: 200, usedBy: [] },
+  },
   users: {
     'AP-1001': {
       uid: 'AP-1001',
@@ -204,6 +233,7 @@ function writeStoreToDb(targetStore) {
     upsertKv.run('coinOrders', JSON.stringify(targetStore.coinOrders || []));
     upsertKv.run('payoutRequests', JSON.stringify(targetStore.payoutRequests || []));
     upsertKv.run('directMessages', JSON.stringify(targetStore.directMessages || {}));
+    upsertKv.run('promoCodes', JSON.stringify(targetStore.promoCodes || INITIAL_STORE.promoCodes));
 
     const upsertUser = db.prepare('INSERT OR REPLACE INTO users (uid, username, data) VALUES (?, ?, ?)');
     for (const user of Object.values(targetStore.users)) {
@@ -264,6 +294,7 @@ function loadStore() {
     coinOrders: kv.coinOrders || [],
     payoutRequests: kv.payoutRequests || [],
     directMessages: kv.directMessages || {},
+    promoCodes: kv.promoCodes || INITIAL_STORE.promoCodes,
     users,
     moments,
     giftHistory,
@@ -335,6 +366,7 @@ export function createUser({ name, username = null, passwordHash = null, avatar 
     unlockedItems: [],
     activeFrame: null,
     activeBubble: null,
+    titleBadge: null,
     hasVipEntry: false,
     role: 'player',
     friends: [],
@@ -369,6 +401,7 @@ export function getPublicUser(user) {
     unlockedItems: user.unlockedItems || [],
     activeFrame: user.activeFrame || null,
     activeBubble: user.activeBubble || null,
+    titleBadge: user.titleBadge || null,
     hasVipEntry: Boolean(user.hasVipEntry),
     level: lvl.level,
     giftValueTotal: lvl.giftValueTotal,

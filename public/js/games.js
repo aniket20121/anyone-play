@@ -369,6 +369,78 @@ export function renderGameBoard({
     `;
     const rollBtn = container.querySelector('#btn-ludo-roll');
     if (rollBtn) rollBtn.onclick = () => socket.emit('game:ludo:roll');
+    return;
+  }
+
+  // 8. EMOJI QUIZ
+  if (game.mode === 'emojiquiz' && game.emojiquiz) {
+    const eq = game.emojiquiz;
+    container.innerHTML = `
+      <div class="secret-pill" style="text-align:center;">
+        <div style="font-size:2.1rem;letter-spacing:4px;">${escapeHtml(eq.emojis)}</div>
+        <div class="muted">Hint: ${escapeHtml(eq.hint)} — Chat me sahi word likh kar jeeto!</div>
+      </div>
+    `;
+    return;
+  }
+
+  // 9. BESTIE MATCH
+  if (game.mode === 'bestie' && game.bestie) {
+    const bd = game.bestie;
+    const isPair = bd.pairUids.includes(currentUser.uid);
+    const answered = (bd.answers[currentUser.uid] || []).length === bd.questions.length;
+
+    if (!isPair || answered) {
+      container.innerHTML = `
+        <div class="secret-pill">💖 Bestie Match: <strong>${bd.pairUids.map(nameOf).join(' & ')}</strong></div>
+        <div class="muted">${answered ? 'Aapne jawab de diye! Doosre player ka wait ho raha hai...' : 'Players apni compatibility test kar rahe hain!'}</div>
+      `;
+      return;
+    }
+
+    container.innerHTML = `
+      <div class="secret-pill">💖 Pick Your Vibe (${bd.pairUids.map(nameOf).join(' & ')})</div>
+      <div class="stack-list">
+        ${bd.questions
+          .map(
+            (item, idx) => `<div>
+              <div style="font-size:0.78rem;font-weight:700;">${idx + 1}. ${escapeHtml(item.q)}</div>
+              <div class="btn-row" style="justify-content:flex-start;margin-top:4px;">
+                <button type="button" class="btn tiny secondary" data-bq="${idx}" data-ba="a">${escapeHtml(item.a)}</button>
+                <button type="button" class="btn tiny secondary" data-bq="${idx}" data-ba="b">${escapeHtml(item.b)}</button>
+              </div>
+            </div>`
+          )
+          .join('')}
+      </div>
+      <button id="btn-bestie-submit" class="btn primary full-width" style="margin-top:8px;">💖 Calculate Match %</button>
+    `;
+    const picks = [];
+    container.querySelectorAll('[data-bq]').forEach((b) => {
+      b.onclick = () => {
+        const qi = Number(b.dataset.bq);
+        picks[qi] = b.dataset.ba;
+        container.querySelectorAll(`[data-bq="${qi}"]`).forEach((x) => {
+          x.classList.toggle('primary', x === b);
+          x.classList.toggle('secondary', x !== b);
+        });
+      };
+    });
+    container.querySelector('#btn-bestie-submit').onclick = () => {
+      if (picks.filter(Boolean).length < bd.questions.length) return;
+      socket.emit('game:bestie:answer', { answers: picks });
+    };
+    return;
+  }
+
+  // 10. LUCKY SPIN WHEEL
+  if (game.mode === 'luckywheel' && game.luckywheel) {
+    const wd = game.luckywheel;
+    container.innerHTML = `
+      <div class="secret-pill">🎡 Lucky Prizes: ${wd.segments.join(' • ')}</div>
+      <button id="btn-wheel-spin" class="btn accent full-width">🎡 SPIN THE LUCKY WHEEL!</button>
+    `;
+    container.querySelector('#btn-wheel-spin').onclick = () => socket.emit('game:wheel:spin');
   }
 }
 

@@ -107,13 +107,22 @@ async function init() {
   loadSocial();
   loadRewardsAndChallenges();
   bindEvents();
+
+  // Apply saved theme & auto-join ?room=XXXX invite link
+  if (localStorage.getItem('anyone_play_theme') === 'midnight') {
+    document.body.classList.add('theme-midnight');
+    document.getElementById('btn-toggle-theme').textContent = '🌙';
+  }
+  const urlRoom = new URLSearchParams(window.location.search).get('room');
+  if (urlRoom) joinRoom(urlRoom);
 }
 
 function syncHeader() {
   if (!state.user) return;
   const lvl = state.user.level || 1;
+  const titleStr = state.user.titleBadge ? ` • ${state.user.titleBadge}` : '';
   document.getElementById('app-title').textContent = state.settings?.appName || 'Anyone Play';
-  document.getElementById('header-uid').textContent = `${state.user.avatar} ${state.user.name} • Lv.${lvl}`;
+  document.getElementById('header-uid').textContent = `${state.user.avatar} ${state.user.name} • Lv.${lvl}${titleStr}`;
   document.getElementById('header-coins').textContent = state.user.coins;
   document.getElementById('header-diamonds').textContent = state.user.diamonds;
 
@@ -193,11 +202,16 @@ function renderRoom() {
   if (!room) return;
   const isHost = room.hostUid === state.user.uid;
 
+  const roomView = document.getElementById('room-view');
+  roomView.className = `room-view room-mood-${room.themeMood || 'sakura'}`;
   document.getElementById('room-title').textContent = `${room.modeIcon} ${room.title}`;
-  document.getElementById('room-meta').textContent = `Room ID: ${room.roomId} • ${room.participants.length} online`;
+  document.getElementById('room-meta').textContent = `ID: ${room.roomId} • ${room.participants.length} online${room.raisedHands?.length ? ` • ✋ ${room.raisedHands.length}` : ''}`;
 
   document.getElementById('btn-start-game').classList.toggle('hidden', !isHost);
   document.getElementById('btn-add-bot').classList.toggle('hidden', !isHost);
+  const moodSel = document.getElementById('room-mood-select');
+  moodSel.classList.toggle('hidden', !isHost);
+  moodSel.value = room.themeMood || 'sakura';
 
   // 8-Seat Voice Stage
   const stage = document.getElementById('voice-stage');
@@ -214,10 +228,10 @@ function renderRoom() {
       const frameClass = occ.activeFrame ? `frame-${occ.activeFrame}` : '';
       return `
         <div class="seat-box ${isSpeaking ? 'speaking' : ''}" data-seat="${seat.index}" data-uid="${occ.uid}">
-          <span class="seat-badge">${seat.muted ? '🔇' : '🎙️'}</span>
+          <span class="seat-badge">${isSpeaking ? '<span class="eq-bars"><i></i><i></i><i></i></span>' : seat.muted ? '🔇' : '🎙️'}</span>
           <div class="seat-avatar ${frameClass}">${occ.avatar}</div>
           <div class="seat-name">${occ.isHost ? '👑 ' : ''}${escapeHtml(occ.name)}</div>
-          <div class="muted" style="font-size:0.62rem;">Lv.${occ.level || 1}</div>
+          <div class="muted" style="font-size:0.62rem;">Lv.${occ.level || 1}${occ.titleBadge ? ` ${escapeHtml(occ.titleBadge)}` : ''}</div>
         </div>
       `;
     })
@@ -851,6 +865,42 @@ function bindEvents() {
   document.querySelectorAll('[data-sound]').forEach((sBtn) => {
     sBtn.onclick = () => socket.emit('sound:effect', { soundId: sBtn.dataset.sound });
   });
+  document.querySelectorAll('[data-react]').forEach((rBtn) => {
+    rBtn.onclick = () => socket.emit('room:react', { emoji: rBtn.dataset.react });
+  });
+
+  document.getElementById('btn-toggle-theme').onclick = () => {
+    const isMid = document.body.classList.toggle('theme-midnight');
+    localStorage.setItem('anyone_play_theme', isMid ? 'midnight' : 'sakura');
+    document.getElementById('btn-toggle-theme').textContent = isMid ? '🌙' : '🌸';
+  };
+
+  document.getElementById('btn-share-room').onclick = async () => {
+    if (!state.currentRoom) return;
+    const shareUrl = `${window.location.origin}/?room=${state.currentRoom.roomId}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast(`Invite link copied! Room #${state.currentRoom.roomId}`);
+    } catch {
+      showToast(`Room ID: ${state.currentRoom.roomId}`);
+    }
+  };
+  document.getElementById('btn-raise-hand').onclick = () => socket.emit('room:raise-hand');
+  document.getElementById('room-mood-select').onchange = (e) => socket.emit('room:theme', { mood: e.target.value });
+
+  document.getElementById('btn-redeem-promo').onclick = async () => {
+    const code = document.getElementById('promo-code-input').value.trim();
+    if (!code) return;
+    try {
+      const res = await api('/rewards/redeem', { method: 'POST', body: { uid: state.user.uid, code } });
+      state.user = res.user;
+      syncHeader();
+      document.getElementById('promo-code-input').value = '';
+      showToast(`🎉 Promo redeemed! +${res.coinsAdded} 🪙 Coins!`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
 
   document.getElementById('btn-close-dm').onclick = () => {
     activeDmPeer = null;
@@ -1080,6 +1130,22 @@ function bindEvents() {
     playSoundEffect(soundId);
     const icons = { clap: '👏', laugh: '😂', drum: '🥁', alert: '🚨' };
     showToast(`${icons[soundId] || '🔊'} ${name} played ${soundId}!`);
+  });
+  socket.on('room:react', ({ emoji }) => {
+    const rv = document.getElementById('room-view');
+    const el = document.createElement('div');
+    el.className = 'floating-react';
+    el.style.right = `${18 + Math.floor(Math.random() * 65)}px`;
+    el.textContent = emoji;
+    rv.appendChild(el);
+    setTimeout(() => el.remove(), 1750);
+  });
+  socket.on('global:marquee', ({ text }) => {
+    const m = document.getElementById('global-marquee');
+    m.textContent = text;
+    m.classList.remove('hidden');
+    clearTimeout(m._t);
+    m._t = setTimeout(() => m.classList.add('hidden'), 6000);
   });
   socket.on('dm:message', () => {
     if (activeDmPeer) refreshDmMessages();

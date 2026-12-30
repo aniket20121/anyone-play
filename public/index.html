@@ -4,23 +4,28 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Anyone Play — Voice Party & Mini-Games</title>
-  <meta name="theme-color" content="#7c3aed" />
+  <meta name="theme-color" content="#ff4d9d" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=Quicksand:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/styles.css" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
   <div class="app-shell">
+    <div id="global-marquee" class="global-marquee hidden"></div>
     <!-- Top App Header -->
     <header class="topbar">
       <div class="brand">
-        <span class="brand-logo">🎮</span>
+        <span class="brand-logo">🌸</span>
         <div>
           <h1 id="app-title">Anyone Play</h1>
           <span class="uid-chip" id="header-uid">UID: ...</span>
         </div>
       </div>
       <div class="wallet-bar">
+        <button id="btn-toggle-theme" class="btn tiny secondary" title="Switch Theme">🌸</button>
         <button id="btn-open-shop-top" class="pill coin-pill" style="cursor:pointer;color:white;">🪙 <strong id="header-coins">0</strong> +</button>
         <span class="pill diamond-pill">💎 <strong id="header-diamonds">0</strong></span>
       </div>
@@ -30,9 +35,16 @@
     <main class="main-content">
       <!-- TAB: PARTY LOBBY -->
       <section id="tab-party" class="tab-panel active">
+        <div class="hero-banner">
+          <div>
+            <div style="font-weight:800;font-size:0.98rem;">✨ Voice Party &amp; 10 Games</div>
+            <div class="muted">Talk live, spin, vibe &amp; level up with friends!</div>
+          </div>
+          <button id="btn-open-leaderboards" class="btn tiny accent">🏆 Ranks</button>
+        </div>
+
         <div class="search-row">
           <input id="room-search-input" type="search" placeholder="Search Room ID (e.g. 8801) or title..." />
-          <button id="btn-open-leaderboards" class="btn secondary">🏆</button>
           <button id="btn-open-create-room" class="btn primary">+ Room</button>
         </div>
 
@@ -73,6 +85,21 @@
             <span class="game-name">Quick Ludo</span>
             <span class="game-sub">Dice Race • 2-4P</span>
           </button>
+          <button class="game-card emojiquiz" data-quick-mode="emojiquiz">
+            <span class="game-icon">🎬</span>
+            <span class="game-name">Emoji Quiz</span>
+            <span class="game-sub">Guess Vibe • 1-12P</span>
+          </button>
+          <button class="game-card bestie" data-quick-mode="bestie">
+            <span class="game-icon">💖</span>
+            <span class="game-name">Bestie Match</span>
+            <span class="game-sub">Love/Vibe % • 2P+</span>
+          </button>
+          <button class="game-card luckywheel" data-quick-mode="luckywheel">
+            <span class="game-icon">🎡</span>
+            <span class="game-name">Lucky Spin</span>
+            <span class="game-sub">Win Coins • 1-12P</span>
+          </button>
           <button class="game-card voice" data-quick-mode="voice">
             <span class="game-icon">🎙️</span>
             <span class="game-name">Voice Lounge</span>
@@ -91,6 +118,9 @@
             <option value="truthdare">🎯 Truth or Dare</option>
             <option value="wordchain">🔤 Word Chain</option>
             <option value="ludo">🎲 Quick Ludo</option>
+            <option value="emojiquiz">🎬 Emoji Quiz</option>
+            <option value="bestie">💖 Bestie Match</option>
+            <option value="luckywheel">🎡 Lucky Spin</option>
           </select>
           <select id="filter-language">
             <option value="all">All Languages</option>
@@ -149,14 +179,16 @@
           <div class="form-group">
             <label>Avatar Emoji</label>
             <div class="emoji-picker" id="avatar-picker">
-              <button type="button" class="emoji-btn">🎮</button>
+              <button type="button" class="emoji-btn">🌸</button>
+              <button type="button" class="emoji-btn">🦋</button>
+              <button type="button" class="emoji-btn">🎀</button>
+              <button type="button" class="emoji-btn">💖</button>
               <button type="button" class="emoji-btn">👑</button>
-              <button type="button" class="emoji-btn">🦊</button>
-              <button type="button" class="emoji-btn">🚀</button>
+              <button type="button" class="emoji-btn">🦄</button>
+              <button type="button" class="emoji-btn">🍓</button>
+              <button type="button" class="emoji-btn">🧚‍♀️</button>
               <button type="button" class="emoji-btn">🎧</button>
-              <button type="button" class="emoji-btn">🔥</button>
-              <button type="button" class="emoji-btn">🐼</button>
-              <button type="button" class="emoji-btn">💎</button>
+              <button type="button" class="emoji-btn">✨</button>
             </div>
           </div>
           <div class="form-group">
@@ -174,6 +206,10 @@
           <p class="muted" style="margin-bottom:8px;">Roz login karke claim karein — reward har din badhta jayega!</p>
           <div id="streak-grid" class="streak-grid"></div>
           <button id="btn-claim-daily" class="btn accent full-width" style="margin-top:8px;">🎁 Claim Today's Reward</button>
+          <div class="search-row" style="margin-top:10px;">
+            <input id="promo-code-input" type="text" placeholder="Promo Code (e.g. ANYONE50)" maxlength="24" />
+            <button id="btn-redeem-promo" class="btn primary">Redeem</button>
+          </div>
         </div>
 
         <div class="card">
@@ -228,8 +264,16 @@
           <span class="room-meta" id="room-meta">ID: ----</span>
         </div>
         <div class="room-header-actions">
+          <button id="btn-share-room" class="btn tiny secondary" title="Copy Invite Link">🔗</button>
+          <button id="btn-raise-hand" class="btn tiny secondary" title="Raise Hand">✋</button>
+          <select id="room-mood-select" class="hidden" style="width:auto;padding:4px 8px;font-size:0.74rem;border-radius:9px;">
+            <option value="sakura">🌸 Sakura</option>
+            <option value="lavender">💜 Lavender</option>
+            <option value="neon">⚡ Neon</option>
+            <option value="starlight">✨ Starlight</option>
+          </select>
           <button id="btn-add-bot" class="btn tiny secondary hidden">+ Bot</button>
-          <button id="btn-start-game" class="btn tiny primary hidden">Start Game</button>
+          <button id="btn-start-game" class="btn tiny primary hidden">Start</button>
           <button id="btn-leave-room" class="btn tiny danger">Leave</button>
         </div>
       </header>
@@ -246,12 +290,15 @@
       <!-- Chat Feed -->
       <section class="room-chat" id="room-chat"></section>
 
-      <!-- Live Voice Soundboard -->
+      <!-- Live Voice Soundboard & Floating Reactions -->
       <div class="soundboard-bar">
-        <button type="button" class="btn tiny secondary" data-sound="clap">👏 Clap</button>
-        <button type="button" class="btn tiny secondary" data-sound="laugh">😂 Laugh</button>
-        <button type="button" class="btn tiny secondary" data-sound="drum">🥁 Drum</button>
-        <button type="button" class="btn tiny secondary" data-sound="alert">🚨 Alert</button>
+        <button type="button" class="btn tiny secondary" data-react="💖">💖</button>
+        <button type="button" class="btn tiny secondary" data-react="🌸">🌸</button>
+        <button type="button" class="btn tiny secondary" data-react="👑">👑</button>
+        <button type="button" class="btn tiny secondary" data-sound="clap">👏</button>
+        <button type="button" class="btn tiny secondary" data-sound="laugh">😂</button>
+        <button type="button" class="btn tiny secondary" data-sound="drum">🥁</button>
+        <button type="button" class="btn tiny secondary" data-sound="alert">🚨</button>
       </div>
 
       <!-- Bottom Room Controls -->
@@ -286,6 +333,9 @@
             <option value="truthdare">🎯 Truth or Dare</option>
             <option value="wordchain">🔤 Word Chain</option>
             <option value="ludo">🎲 Quick Ludo</option>
+            <option value="emojiquiz">🎬 Emoji Quiz</option>
+            <option value="bestie">💖 Bestie Match</option>
+            <option value="luckywheel">🎡 Lucky Spin</option>
           </select>
         </div>
         <div class="form-group">

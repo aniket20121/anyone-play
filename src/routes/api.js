@@ -463,9 +463,31 @@ export function createApiRouter(io) {
 
     if (item.type === 'frame') user.activeFrame = item.style;
     if (item.type === 'bubble') user.activeBubble = item.style;
+    if (item.type === 'title') user.titleBadge = item.style;
     if (item.type === 'vip') user.hasVipEntry = true;
     persistStore();
     res.json({ ok: true, user: getPublicUser(user), item });
+  });
+
+  // Promo Code Redeem
+  router.post('/rewards/redeem', (req, res) => {
+    const { uid, code } = req.body || {};
+    const user = store.users[uid];
+    const clean = String(code || '').trim().toUpperCase();
+    const promo = store.promoCodes?.[clean];
+    if (!user || !promo) {
+      return res.status(400).json({ error: 'Invalid ya expired promo code!' });
+    }
+    if (promo.usedBy.includes(uid)) {
+      return res.status(400).json({ error: 'Aap ye promo code pehle hi use kar chuke hain!' });
+    }
+    if (promo.usedBy.length >= promo.maxUses) {
+      return res.status(400).json({ error: 'Promo code ki limit khatam ho gayi hai!' });
+    }
+    promo.usedBy.push(uid);
+    user.coins = (user.coins || 0) + promo.coins;
+    persistStore();
+    res.json({ ok: true, coinsAdded: promo.coins, user: getPublicUser(user) });
   });
 
   // 1-on-1 Direct Messaging & Room Invites
@@ -543,10 +565,22 @@ export function createApiRouter(io) {
       coinPacks: store.coinPacks,
       coinOrders: store.coinOrders.slice(-40).reverse(),
       payoutRequests: store.payoutRequests.slice(-40).reverse(),
+      promoCodes: Object.values(store.promoCodes || {}),
       users: allUsers,
       rooms: Array.from(rooms.values()).map(serializeRoomSummary),
       giftHistory: store.giftHistory.slice(-50).reverse(),
     });
+  });
+
+  router.post('/admin/promos', requireOwnerAdmin, (req, res) => {
+    const { code, coins, maxUses = 100 } = req.body || {};
+    const clean = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (clean.length < 3 || Number(coins) < 1) {
+      return res.status(400).json({ error: 'Valid promo code aur coin amount daalein.' });
+    }
+    store.promoCodes[clean] = { code: clean, coins: Number(coins), maxUses: Number(maxUses) || 100, usedBy: [] };
+    persistStore();
+    res.json({ ok: true, promo: store.promoCodes[clean] });
   });
 
   router.post('/admin/payouts/:id/approve', requireOwnerAdmin, (req, res) => {
