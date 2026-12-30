@@ -55,6 +55,17 @@ function playChime(freq = 660) {
   }
 }
 
+function playSoundEffect(soundId) {
+  const map = {
+    clap: [520, 640, 760],
+    laugh: [440, 587, 494, 659],
+    drum: [140, 110, 160],
+    alert: [880, 660, 880],
+  };
+  const notes = map[soundId] || [600];
+  notes.forEach((f, idx) => setTimeout(() => playChime(f), idx * 90));
+}
+
 function showToast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -200,10 +211,11 @@ function renderRoom() {
       }
       const occ = seat.occupant;
       const isSpeaking = state.speakingUids.has(occ.uid) && !seat.muted;
+      const frameClass = occ.activeFrame ? `frame-${occ.activeFrame}` : '';
       return `
         <div class="seat-box ${isSpeaking ? 'speaking' : ''}" data-seat="${seat.index}" data-uid="${occ.uid}">
           <span class="seat-badge">${seat.muted ? '🔇' : '🎙️'}</span>
-          <div class="seat-avatar">${occ.avatar}</div>
+          <div class="seat-avatar ${frameClass}">${occ.avatar}</div>
           <div class="seat-name">${occ.isHost ? '👑 ' : ''}${escapeHtml(occ.name)}</div>
           <div class="muted" style="font-size:0.62rem;">Lv.${occ.level || 1}</div>
         </div>
@@ -229,7 +241,16 @@ function renderRoom() {
     };
   });
 
-  // Game Board
+  // Game Board + Turn Timer
+  const timerBar = document.getElementById('game-timer-bar');
+  if (room.game.status === 'active' && room.game.turnEndsAt) {
+    const sec = Math.max(0, Math.ceil((room.game.turnEndsAt - Date.now()) / 1000));
+    document.getElementById('game-timer-sec').textContent = `${sec}s`;
+    timerBar.classList.remove('hidden');
+  } else {
+    timerBar.classList.add('hidden');
+  }
+
   renderGameBoard({
     container: document.getElementById('game-board'),
     room,
@@ -245,7 +266,7 @@ function renderRoom() {
     .map((m) =>
       m.type === 'system'
         ? `<div class="chat-msg system">${escapeHtml(m.text)}</div>`
-        : `<div class="chat-msg"><strong>${m.avatar} ${escapeHtml(m.name)}:</strong> ${escapeHtml(m.text)}</div>`
+        : `<div class="chat-msg ${m.bubble ? `bubble-${m.bubble}` : ''}"><strong>${m.avatar} ${escapeHtml(m.name)}:</strong> ${escapeHtml(m.text)}</div>`
     )
     .join('');
   chatBox.scrollTop = chatBox.scrollHeight;
@@ -490,12 +511,16 @@ async function loadSocial() {
   const frHtml = friends
     .map(
       (u) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
-        <span>${u.avatar} <strong>${escapeHtml(u.name)}</strong> <span class="muted">(${u.uid})</span></span>
-        <span class="pill">Friend</span>
+        <span>${u.avatar} <strong>${escapeHtml(u.name)}</strong> <span class="muted">(${u.uid} • Lv.${u.level || 1})</span></span>
+        <button class="btn tiny primary" data-dm-uid="${u.uid}" data-dm-name="${escapeHtml(u.name)}">💬 Chat</button>
       </div>`
     )
     .join('');
   friendsEl.innerHTML = reqHtml + (frHtml || '<div class="muted">Abhi koi friend nahi hai. UID search karke add karein.</div>');
+
+  friendsEl.querySelectorAll('[data-dm-uid]').forEach((btn) => {
+    btn.onclick = () => openDmModal({ uid: btn.dataset.dmUid, name: btn.dataset.dmName });
+  });
 
   friendsEl.querySelectorAll('[data-accept-uid]').forEach((btn) => {
     btn.onclick = async () => {
@@ -646,6 +671,125 @@ async function openCoinShop() {
   document.getElementById('modal-buy-coins').classList.remove('hidden');
 }
 
+// Leaderboards, Diamond Payouts, VIP/Frames Shop & 1-on-1 DM
+let activeLbTab = 'topCharm';
+let cachedLbData = null;
+async function openLeaderboards() {
+  cachedLbData = await api('/leaderboards');
+  renderLeaderboardList();
+  document.getElementById('modal-leaderboards').classList.remove('hidden');
+}
+
+function renderLeaderboardList() {
+  if (!cachedLbData) return;
+  const list = cachedLbData[activeLbTab] || [];
+  const box = document.getElementById('lb-list');
+  if (activeLbTab === 'hotRooms') {
+    box.innerHTML = list.length
+      ? list
+          .map(
+            (r, i) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;" data-lb-room="${r.roomId}">
+              <span>#${i + 1} ${r.modeIcon} <strong>${escapeHtml(r.title)}</strong></span>
+              <span class="pill">🔥 ${r.giftVolume || 0} • 👥 ${r.playerCount}</span>
+            </div>`
+          )
+          .join('')
+      : '<div class="muted">No active rooms</div>';
+    box.querySelectorAll('[data-lb-room]').forEach((el) => {
+      el.onclick = () => {
+        document.getElementById('modal-leaderboards').classList.add('hidden');
+        joinRoom(el.dataset.lbRoom);
+      };
+    });
+    return;
+  }
+
+  box.innerHTML = list
+    .map((u, i) => {
+      const metric = activeLbTab === 'topCharm'
+        ? `✨ ${u.charm || 0}`
+        : activeLbTab === 'topGifters'
+          ? `🎁 ${u.giftsSentValue || 0}`
+          : `🏅 Lv.${u.level || 1} (${u.points || 0} ⭐)`;
+      return `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>#${i + 1} ${u.avatar} <strong>${escapeHtml(u.name)}</strong> <span class="muted">Lv.${u.level || 1}</span></span>
+        <span class="pill">${metric}</span>
+      </div>`;
+    })
+    .join('');
+}
+
+async function loadPayoutsAndShopItems() {
+  if (!state.user) return;
+  const [payoutRes, itemsRes] = await Promise.all([
+    api(`/wallet/payouts/${state.user.uid}`),
+    api('/shop/items'),
+  ]);
+  const pBox = document.getElementById('payouts-history');
+  pBox.innerHTML = payoutRes.payouts.length
+    ? payoutRes.payouts.map((p) => `<div class="muted">${p.id} • 💎 ${p.diamonds} (${escapeHtml(p.upiId)}) — <strong>${p.status.toUpperCase()}</strong></div>`).join('')
+    : '<div class="muted">Abhi koi payout request nahi hai.</div>';
+
+  const sBox = document.getElementById('shop-items-grid');
+  const unlocked = state.user.unlockedItems || [];
+  sBox.innerHTML = itemsRes.items
+    .map((it) => {
+      const own = unlocked.includes(it.id);
+      const equipped = state.user.activeFrame === it.style || state.user.activeBubble === it.style || (it.type === 'vip' && state.user.hasVipEntry);
+      return `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;">
+        <div><strong>${it.icon} ${escapeHtml(it.name)}</strong><div class="muted">${own ? 'Unlocked' : `🪙 ${it.cost} Coins`}</div></div>
+        <button class="btn tiny ${equipped ? 'secondary' : 'primary'}" data-unlock-item="${it.id}">${equipped ? 'Equipped' : own ? 'Equip' : 'Unlock'}</button>
+      </div>`;
+    })
+    .join('');
+
+  sBox.querySelectorAll('[data-unlock-item]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        const res = await api('/shop/unlock-item', { method: 'POST', body: { uid: state.user.uid, itemId: b.dataset.unlockItem } });
+        state.user = res.user;
+        syncHeader();
+        showToast(`${res.item.icon} ${res.item.name} equipped!`);
+        loadPayoutsAndShopItems();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+  });
+}
+
+let activeDmPeer = null;
+async function openDmModal(peer) {
+  activeDmPeer = peer;
+  document.getElementById('dm-peer-title').textContent = `💬 ${peer.name} (${peer.uid})`;
+  document.getElementById('btn-dm-invite-room').classList.toggle('hidden', !state.currentRoom);
+  await refreshDmMessages();
+  document.getElementById('modal-dm').classList.remove('hidden');
+}
+
+async function refreshDmMessages() {
+  if (!activeDmPeer) return;
+  const { messages } = await api(`/dm/${state.user.uid}/${activeDmPeer.uid}`);
+  const box = document.getElementById('dm-messages-box');
+  box.innerHTML = messages.length
+    ? messages
+        .map(
+          (m) => `<div class="card" style="padding:8px 10px;">
+            <div><strong>${m.fromAvatar} ${escapeHtml(m.fromName)}:</strong> ${escapeHtml(m.text)}</div>
+            ${m.roomInviteId ? `<button class="btn tiny primary" style="margin-top:6px;" data-join-invite="${m.roomInviteId}">Join Room #${m.roomInviteId}</button>` : ''}
+          </div>`
+        )
+        .join('')
+    : '<div class="muted">Abhi koi message nahi hai — say hi!</div>';
+  box.querySelectorAll('[data-join-invite]').forEach((b) => {
+    b.onclick = () => {
+      document.getElementById('modal-dm').classList.add('hidden');
+      joinRoom(b.dataset.joinInvite);
+    };
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
 // DOM & Socket Events
 function bindEvents() {
   document.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -655,9 +799,81 @@ function bindEvents() {
       btn.classList.add('active');
       document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
       if (btn.dataset.tab === 'social') loadSocial();
-      if (btn.dataset.tab === 'profile') loadRewardsAndChallenges();
+      if (btn.dataset.tab === 'profile') {
+        loadRewardsAndChallenges();
+        loadPayoutsAndShopItems();
+      }
     };
   });
+
+  document.getElementById('btn-open-leaderboards').onclick = openLeaderboards;
+  document.getElementById('btn-close-lb').onclick = () =>
+    document.getElementById('modal-leaderboards').classList.add('hidden');
+  document.querySelectorAll('#lb-tabs [data-lb]').forEach((t) => {
+    t.onclick = () => {
+      activeLbTab = t.dataset.lb;
+      document.querySelectorAll('#lb-tabs [data-lb]').forEach((b) => {
+        b.classList.toggle('primary', b === t);
+        b.classList.toggle('secondary', b !== t);
+      });
+      renderLeaderboardList();
+    };
+  });
+
+  document.getElementById('btn-convert-diamonds').onclick = async () => {
+    const diamonds = Number(document.getElementById('convert-diamonds-amt').value);
+    try {
+      const res = await api('/wallet/convert-diamonds', { method: 'POST', body: { uid: state.user.uid, diamonds } });
+      state.user = res.user;
+      syncHeader();
+      document.getElementById('convert-diamonds-amt').value = '';
+      showToast(`💎 ${res.converted} converted to 🪙 ${res.converted} Coins!`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  document.getElementById('btn-request-payout').onclick = async () => {
+    const diamonds = Number(document.getElementById('payout-diamonds-amt').value);
+    const upiId = document.getElementById('payout-upi-id').value.trim();
+    try {
+      const res = await api('/wallet/payout', { method: 'POST', body: { uid: state.user.uid, diamonds, upiId } });
+      state.user = res.user;
+      syncHeader();
+      document.getElementById('payout-diamonds-amt').value = '';
+      showToast(`💸 Payout request ${res.payout.id} submitted!`);
+      loadPayoutsAndShopItems();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  document.querySelectorAll('[data-sound]').forEach((sBtn) => {
+    sBtn.onclick = () => socket.emit('sound:effect', { soundId: sBtn.dataset.sound });
+  });
+
+  document.getElementById('btn-close-dm').onclick = () => {
+    activeDmPeer = null;
+    document.getElementById('modal-dm').classList.add('hidden');
+  };
+  document.getElementById('btn-send-dm').onclick = async () => {
+    if (!activeDmPeer) return;
+    const input = document.getElementById('dm-input');
+    const text = input.value.trim();
+    if (!text) return;
+    await api('/dm/send', { method: 'POST', body: { fromUid: state.user.uid, toUid: activeDmPeer.uid, text } });
+    input.value = '';
+    refreshDmMessages();
+  };
+  document.getElementById('btn-dm-invite-room').onclick = async () => {
+    if (!activeDmPeer || !state.currentRoom) return;
+    await api('/dm/send', {
+      method: 'POST',
+      body: { fromUid: state.user.uid, toUid: activeDmPeer.uid, roomInviteId: state.currentRoom.roomId },
+    });
+    showToast(`Room #${state.currentRoom.roomId} invite sent!`);
+    refreshDmMessages();
+  };
 
   document.getElementById('btn-open-shop-top').onclick = openCoinShop;
   document.getElementById('btn-open-shop-profile').onclick = openCoinShop;
@@ -852,6 +1068,22 @@ function bindEvents() {
     stopMic();
     showToast('Host ne aapka mic mute kar diya hai.');
   });
+  socket.on('vip:entry', ({ name, avatar }) => {
+    playChime(1046);
+    const banner = document.getElementById('gift-banner');
+    banner.textContent = `🌟 VIP ${avatar} ${name} entered the room!`;
+    banner.classList.remove('hidden');
+    clearTimeout(banner._t);
+    banner._t = setTimeout(() => banner.classList.add('hidden'), 3000);
+  });
+  socket.on('sound:effect', ({ name, soundId }) => {
+    playSoundEffect(soundId);
+    const icons = { clap: '👏', laugh: '😂', drum: '🥁', alert: '🚨' };
+    showToast(`${icons[soundId] || '🔊'} ${name} played ${soundId}!`);
+  });
+  socket.on('dm:message', () => {
+    if (activeDmPeer) refreshDmMessages();
+  });
   socket.on('room:kicked', (msg) => {
     leaveRoom();
     showToast(msg || 'Room se remove kiya gaya.');
@@ -891,6 +1123,15 @@ function bindEvents() {
 }
 
 init();
+
+setInterval(() => {
+  const g = state.currentRoom?.game;
+  if (g?.status === 'active' && g?.turnEndsAt) {
+    const sec = Math.max(0, Math.ceil((g.turnEndsAt - Date.now()) / 1000));
+    const el = document.getElementById('game-timer-sec');
+    if (el) el.textContent = `${sec}s`;
+  }
+}, 1000);
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});

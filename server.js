@@ -135,6 +135,9 @@ io.on('connection', (socket) => {
     }
 
     addSystemMessage(room, `${user.avatar} ${user.name} room me join hue.`);
+    if (user.hasVipEntry) {
+      io.to(room.roomId).emit('vip:entry', { name: user.name, avatar: user.avatar });
+    }
     emitRoomState(room);
   });
 
@@ -305,12 +308,23 @@ io.on('connection', (socket) => {
       uid: user.uid,
       name: user.name,
       avatar: user.avatar,
+      bubble: user.activeBubble || null,
       text: cleanText,
       ts: Date.now(),
     };
     room.chat.push(msg);
     if (room.chat.length > 80) room.chat.shift();
     io.to(room.roomId).emit('chat:message', msg);
+  });
+
+  // Live Voice Soundboard Reactions
+  socket.on('sound:effect', ({ soundId }) => {
+    const room = rooms.get(activeRoomId);
+    const user = store.users[activeUid];
+    if (!room || !user) return;
+    const allowed = ['clap', 'laugh', 'drum', 'alert'];
+    if (!allowed.includes(soundId)) return;
+    io.to(room.roomId).emit('sound:effect', { uid: user.uid, name: user.name, soundId });
   });
 
   // Gift & Reward System (WePlay-style tiered + quantity combo)
@@ -331,6 +345,7 @@ io.on('connection', (socket) => {
     sender.coins -= totalCost;
     sender.points = (sender.points || 0) + totalCost;
     sender.giftsSentValue = (sender.giftsSentValue || 0) + totalCost;
+    room.giftVolume = (room.giftVolume || 0) + totalCost;
     recordDailyAction(sender, 'sentGift');
 
     const sharePct = Number(store.settings.hostDiamondSharePercent || 80) / 100;
@@ -687,6 +702,7 @@ io.on('connection', (socket) => {
       }
       wc.turnIndex = (wc.turnIndex + 1) % wc.turnOrder.length;
       wc.turnUid = wc.turnOrder[wc.turnIndex];
+      room.game.turnEndsAt = Date.now() + 30000;
       return false;
     };
 

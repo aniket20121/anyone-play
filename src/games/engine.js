@@ -56,6 +56,7 @@ export function createRoom({
     players: new Map(),
     bots: [],
     chat: [],
+    giftVolume: 0,
     game: createInitialGameState(validMode),
     createdAt: Date.now(),
   };
@@ -71,6 +72,7 @@ export function createInitialGameState(mode) {
     round: 0,
     phase: 'waiting',
     winner: null,
+    turnEndsAt: null,
     // Spy
     spyData: null,
     // Draw
@@ -97,6 +99,7 @@ export function serializeRoomSummary(room) {
     playerCount: room.players.size + room.bots.length,
     occupiedSeats,
     maxPlayers: room.maxPlayers,
+    giftVolume: room.giftVolume || 0,
     status: room.game.status,
   };
 }
@@ -111,6 +114,9 @@ export function serializeRoomPublic(room) {
         avatar: p.avatar,
         color: p.color,
         level: u ? computeUserLevel(u).level : 1,
+        activeFrame: u?.activeFrame || null,
+        activeBubble: u?.activeBubble || null,
+        hasVipEntry: Boolean(u?.hasVipEntry),
         isBot: false,
         isHost: p.uid === room.hostUid,
         socketId: p.socketId,
@@ -135,6 +141,7 @@ export function serializeRoomPublic(room) {
     round: room.game.round,
     phase: room.game.phase,
     winner: room.game.winner,
+    turnEndsAt: room.game.turnEndsAt || null,
   };
 
   if (room.game.mode === 'spy' && room.game.spyData) {
@@ -251,6 +258,7 @@ export function startGame(room, io) {
   room.game = createInitialGameState(room.mode);
   room.game.status = 'active';
   room.game.round = 1;
+  room.game.turnEndsAt = room.mode === 'voice' ? null : Date.now() + 45000;
 
   if (room.mode === 'spy') {
     const [civilianWord, spyWord] = pickRandom(SPY_WORD_PAIRS);

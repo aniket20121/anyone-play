@@ -156,6 +156,42 @@ function renderDashboard(data) {
       loadOverview();
     };
   });
+
+  const payoutsBody = document.getElementById('admin-payouts-tbody');
+  payoutsBody.innerHTML = (data.payoutRequests || []).length
+    ? data.payoutRequests
+        .map(
+          (p) => `<tr>
+            <td><strong>${p.id}</strong></td>
+            <td>${escapeHtml(p.userName)} <span class="muted">(${p.uid})</span></td>
+            <td>💎 ${p.diamonds}</td>
+            <td>${escapeHtml(p.upiId)}</td>
+            <td><span class="badge ${p.status === 'paid' ? 'online' : 'offline'}">${p.status.toUpperCase()}</span></td>
+            <td class="row">
+              ${p.status === 'pending'
+                ? `<button class="btn tiny primary" data-approve-payout="${p.id}">✅ Mark Paid</button>
+                   <button class="btn tiny danger" data-reject-payout="${p.id}">❌ Reject</button>`
+                : '<span class="muted">Done</span>'}
+            </td>
+          </tr>`
+        )
+        .join('')
+    : '<tr><td colspan="6" class="muted">Abhi koi payout request nahi hai.</td></tr>';
+
+  payoutsBody.querySelectorAll('[data-approve-payout]').forEach((b) => {
+    b.onclick = async () => {
+      await adminApi(`/admin/payouts/${b.dataset.approvePayout}/approve`, { method: 'POST' });
+      toast('Payout marked paid!');
+      loadOverview();
+    };
+  });
+  payoutsBody.querySelectorAll('[data-reject-payout]').forEach((b) => {
+    b.onclick = async () => {
+      await adminApi(`/admin/payouts/${b.dataset.rejectPayout}/reject`, { method: 'POST' });
+      toast('Payout rejected & diamonds refunded.');
+      loadOverview();
+    };
+  });
 }
 
 function renderUsersTable() {

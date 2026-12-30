@@ -728,3 +728,45 @@ input:focus, select:focus {
   border-color: var(--gold);
   box-shadow: 0 0 10px rgba(245, 158, 11, 0.35);
 }
+
+.seat-avatar.frame-gold {
+  border: 2.5px solid #f59e0b;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.7);
+}
+
+.seat-avatar.frame-neon {
+  border: 2.5px solid #06b6d4;
+  box-shadow: 0 0 12px rgba(6, 182, 212, 0.8);
+}
+
+.chat-msg.bubble-pink {
+  background: rgba(236, 72, 153, 0.2);
+  border-left: 3px solid #ec4899;
+  padding: 5px 8px;
+  border-radius: 8px;
+}
+
+.chat-msg.bubble-gold {
+  background: rgba(245, 158, 11, 0.2);
+  border-left: 3px solid #f59e0b;
+  padding: 5px 8px;
+  border-radius: 8px;
+}
+
+.soundboard-bar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px;
+  background: rgba(27, 23, 48, 0.75);
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.timer-bar {
+  background: rgba(236, 72, 153, 0.2);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 12px;
+  font-size: 0.75rem;
+  text-align: right;
+  color: #fde68a;
+}

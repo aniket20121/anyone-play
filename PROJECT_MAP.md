@@ -80,12 +80,16 @@ flowchart TD
 - `GET/POST /api/moments`, `GET /api/rewards/status/:uid`, `POST /api/rewards/daily` (7-day streak: 25→175 coins), `GET /api/gifts`
 - `GET /api/challenges/:uid`, `POST /api/challenges/claim` — Daily challenges for Points & Coins
 - `GET /api/shop/packs`, `POST /api/shop/buy` — Coin purchase store + UPI order submission
+- `GET /api/leaderboards` — Live Top Charm, Top Gifters, Top Levels & Hot Rooms rankings
+- `POST /api/wallet/convert-diamonds`, `POST /api/wallet/payout`, `GET /api/wallet/payouts/:uid` — Diamond->Coin exchange & UPI payout requests
+- `GET /api/shop/items`, `POST /api/shop/unlock-item` — VIP Entry Banner, Neon Avatar Frames, Chat Bubble Colors
+- `GET /api/dm/:uid/:peerUid`, `POST /api/dm/send` — 1-on-1 Friends DM & Room Invites
 - **Owner-Locked (`/api/admin/*`, requires Owner login `/api/admin/login` or `x-admin-key`):**
-  - `POST /api/admin/login`, `GET /api/admin/overview`, `POST /api/admin/settings`, `POST/DELETE /api/admin/gifts`, `POST /api/admin/users`, `POST /api/admin/users/:uid/coins`, `POST /api/admin/users/:uid/points`, `POST /api/admin/users/:uid/send-gift`, `POST /api/admin/orders/:orderId/approve|reject`
+  - `POST /api/admin/login`, `GET /api/admin/overview`, `POST /api/admin/settings`, `POST/DELETE /api/admin/gifts`, `POST /api/admin/users`, `POST /api/admin/users/:uid/coins`, `POST /api/admin/users/:uid/points`, `POST /api/admin/users/:uid/send-gift`, `POST /api/admin/orders/:orderId/approve|reject`, `POST /api/admin/payouts/:id/approve|reject`
 
 ### Key Socket.IO Events (`server.js`)
-- **Room & Voice:** `room:join`, `room:leave`, `room:add-bot`, `room:kick`, `seat:take`, `seat:leave`, `seat:mute`, `seat:lock`, `seat:force-mute`, `voice:speaking`, `webrtc:offer`, `webrtc:answer`, `webrtc:ice`
-- **Chat & Gifts:** `chat:send`, `gift:send` (`gift:effect`)
+- **Room & Voice:** `room:join`, `room:leave`, `room:add-bot`, `room:kick`, `seat:take`, `seat:leave`, `seat:mute`, `seat:lock`, `seat:force-mute`, `voice:speaking`, `webrtc:offer`, `webrtc:answer`, `webrtc:ice`, `vip:entry`, `sound:effect`
+- **Chat, DM & Gifts:** `chat:send`, `dm:message`, `gift:send` (`gift:effect`)
 - **Games:** `game:start`, `game:secret`, `draw:stroke`, `draw:clear`, `game:spy:clue`, `game:spy:vote`, `game:micgrab:buzz`, `game:micgrab:vote`, `game:werewolf:move`, `game:werewolf:task`, `game:werewolf:kill`, `game:werewolf:meeting`, `game:werewolf:vote`, `game:truthdare:pick`, `game:truthdare:complete`, `game:wordchain:submit`, `game:ludo:roll`
 
 ---
@@ -104,14 +108,18 @@ flowchart TD
 - [x] **7-Day Progressive Daily Login Streak:** `25, 50, 75, 100, 125, 150, 175` coins with visual streak calendar
 - [x] **Coin Buying Store & Admin Approval:** Coin packs (`500`–`12000` coins, ₹49–₹899), UPI reference order submission, Admin Approve/Reject + Instant Demo toggle
 - [x] **Daily Challenges & Player Level System:** Challenges award Points + Coins; Player Level (`Lv. X`) automatically levels up from total gift value (`charm + giftsSentValue`)
-- [x] `Dockerfile` + `ZERO_BUDGET_GUIDE.md`
+- [x] **Live Leaderboards (`#modal-leaderboards`):** Top Charm, Top Gifters, Top Levels, and Hot Rooms
+- [x] **Diamond Exchange & Host Payouts:** Convert Diamonds -> Coins + Submit UPI Payout Requests + `/admin` Approve/Reject
+- [x] **VIP, Avatar Frames & Chat Bubbles Shop:** Unlock & equip Gold/Neon Frames, VIP Entry Banner, Pink/Gold Chat Bubbles
+- [x] **1-on-1 Friends DM & Room Invites (`#modal-dm`):** Real-time friend messaging & one-tap room invites
+- [x] **Live Voice Soundboard & Game Turn Timers:** Clap/Laugh/Drum/Alert sound reactions + turn countdown timer
+- [x] `Dockerfile`, `render.yaml`, `.env.example`, + `ZERO_BUDGET_GUIDE.md`
 
 ---
 
 ## 5. Recommended Next Enhancements (Phase 4 — Production Polish, ₹0 Cost)
 1. **SFU Voice Scaling (LiveKit Self-Hosted on Oracle Cloud Always Free):** Jab ek room me 8+ simultaneous speakers hon, P2P mesh ki jagah free self-hosted LiveKit SFU lagana.
-2. **Real-Time Leaderboards (Charm & Popularity):** Top Gifted Hosts & Top Players tab.
-3. **Public HTTPS Deployment + TURN (`coturn`):** Render/Fly.io/Oracle Cloud par Dockerfile deploy karke permanent HTTPS domain + free `coturn` connect karna.
+2. **Public HTTPS Deployment + TURN (`coturn`):** Render/Fly.io/Oracle Cloud par `render.yaml` / `Dockerfile` deploy karke permanent HTTPS domain + free `coturn` connect karna.
 
 ---
 

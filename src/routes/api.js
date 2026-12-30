@@ -9,6 +9,7 @@ import {
   onlineUids,
   DAILY_STREAK_REWARDS,
   CHALLENGES_CATALOG,
+  SHOP_ITEMS,
   ensureDailyProgress,
   recordDailyAction,
 } from '../store.js';
@@ -134,8 +135,25 @@ export function createApiRouter(io) {
       list.push(serializeRoomSummary(room));
     }
 
-    list.sort((a, b) => b.playerCount - a.playerCount);
+    list.sort((a, b) => (b.giftVolume + b.playerCount * 50) - (a.giftVolume + a.playerCount * 50));
     res.json({ rooms: list, modes: Object.values(GAME_MODES) });
+  });
+
+  // Live Leaderboards
+  router.get('/leaderboards', (_req, res) => {
+    const users = Object.values(store.users).map(getPublicUser);
+    const topCharm = [...users].sort((a, b) => (b.charm || 0) - (a.charm || 0)).slice(0, 10);
+    const topGifters = [...users].sort((a, b) => (b.giftsSentValue || 0) - (a.giftsSentValue || 0)).slice(0, 10);
+    const topLevels = [...users]
+      .sort((a, b) => (b.giftValueTotal || 0) - (a.giftValueTotal || 0) || (b.points || 0) - (a.points || 0))
+      .slice(0, 10);
+    const hotRooms = Array.from(rooms.values())
+      .filter((r) => !r.isPrivate)
+      .map(serializeRoomSummary)
+      .sort((a, b) => (b.giftVolume + b.playerCount * 50) - (a.giftVolume + a.playerCount * 50))
+      .slice(0, 10);
+
+    res.json({ topCharm, topGifters, topLevels, hotRooms });
   });
 
   router.post('/rooms', (req, res) => {
@@ -374,6 +392,124 @@ export function createApiRouter(io) {
     res.json({ gifts: store.gifts });
   });
 
+  // Diamond-to-Coin Exchange & Host Payout Requests
+  router.post('/wallet/convert-diamonds', (req, res) => {
+    const { uid, diamonds } = req.body || {};
+    const user = store.users[uid];
+    const amt = Math.floor(Number(diamonds || 0));
+    if (!user || amt < 10) {
+      return res.status(400).json({ error: 'Kam se kam 10 Diamonds convert karne honge.' });
+    }
+    if ((user.diamonds || 0) < amt) {
+      return res.status(400).json({ error: 'Insufficient Diamonds balance!' });
+    }
+    user.diamonds -= amt;
+    user.coins = (user.coins || 0) + amt;
+    persistStore();
+    res.json({ ok: true, user: getPublicUser(user), converted: amt });
+  });
+
+  router.post('/wallet/payout', (req, res) => {
+    const { uid, diamonds, upiId } = req.body || {};
+    const user = store.users[uid];
+    const amt = Math.floor(Number(diamonds || 0));
+    const cleanUpi = String(upiId || '').trim().slice(0, 60);
+    if (!user || amt < 100 || !cleanUpi.includes('@')) {
+      return res.status(400).json({ error: 'Kam se kam 100 Diamonds aur valid UPI ID daalein.' });
+    }
+    if ((user.diamonds || 0) < amt) {
+      return res.status(400).json({ error: 'Insufficient Diamonds balance!' });
+    }
+    user.diamonds -= amt;
+    const reqObj = {
+      id: `PAY-${Date.now()}`,
+      uid: user.uid,
+      userName: user.name,
+      diamonds: amt,
+      upiId: cleanUpi,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    store.payoutRequests.push(reqObj);
+    if (store.payoutRequests.length > 300) store.payoutRequests.shift();
+    persistStore();
+    res.json({ ok: true, payout: reqObj, user: getPublicUser(user) });
+  });
+
+  router.get('/wallet/payouts/:uid', (req, res) => {
+    const list = store.payoutRequests.filter((p) => p.uid === req.params.uid).slice(-10).reverse();
+    res.json({ payouts: list });
+  });
+
+  // VIP / Frames / Chat Bubbles Shop
+  router.get('/shop/items', (_req, res) => {
+    res.json({ items: SHOP_ITEMS });
+  });
+
+  router.post('/shop/unlock-item', (req, res) => {
+    const { uid, itemId } = req.body || {};
+    const user = store.users[uid];
+    const item = SHOP_ITEMS.find((i) => i.id === itemId);
+    if (!user || !item) return res.status(400).json({ error: 'Invalid item' });
+    user.unlockedItems = user.unlockedItems || [];
+
+    if (!user.unlockedItems.includes(item.id)) {
+      if ((user.coins || 0) < item.cost) {
+        return res.status(400).json({ error: `${item.name} ke liye ${item.cost} coins chahiye!` });
+      }
+      user.coins -= item.cost;
+      user.unlockedItems.push(item.id);
+    }
+
+    if (item.type === 'frame') user.activeFrame = item.style;
+    if (item.type === 'bubble') user.activeBubble = item.style;
+    if (item.type === 'vip') user.hasVipEntry = true;
+    persistStore();
+    res.json({ ok: true, user: getPublicUser(user), item });
+  });
+
+  // 1-on-1 Direct Messaging & Room Invites
+  router.get('/dm/:uid/:peerUid', (req, res) => {
+    const key = [req.params.uid, req.params.peerUid].sort().join('__');
+    const messages = (store.directMessages[key] || []).slice(-40);
+    res.json({ messages });
+  });
+
+  router.post('/dm/send', (req, res) => {
+    const { fromUid, toUid, text, roomInviteId = null } = req.body || {};
+    const from = store.users[fromUid];
+    const to = store.users[toUid];
+    const cleanText = String(text || '').trim().slice(0, 240);
+    if (!from || !to || (!cleanText && !roomInviteId)) {
+      return res.status(400).json({ error: 'Valid sender, recipient aur message zaroori hai.' });
+    }
+    const key = [fromUid, toUid].sort().join('__');
+    if (!store.directMessages[key]) store.directMessages[key] = [];
+    const msg = {
+      id: `dm-${Date.now()}`,
+      fromUid: from.uid,
+      fromName: from.name,
+      fromAvatar: from.avatar,
+      toUid: to.uid,
+      text: cleanText || `🎙️ Room #${roomInviteId} me aao!`,
+      roomInviteId: roomInviteId ? String(roomInviteId) : null,
+      ts: Date.now(),
+    };
+    store.directMessages[key].push(msg);
+    if (store.directMessages[key].length > 100) store.directMessages[key].shift();
+    persistStore();
+
+    if (onlineUids.has(toUid)) {
+      for (const sid of onlineUids.get(toUid)) {
+        io.to(sid).emit('dm:message', msg);
+        io.to(sid).emit('error:toast', roomInviteId
+          ? `🎙️ ${from.name} ne Room #${roomInviteId} me invite bheja!`
+          : `💬 ${from.name}: ${msg.text}`);
+      }
+    }
+    res.json({ ok: true, message: msg });
+  });
+
   // Owner-Only Admin Login & Control Panel APIs
   router.post('/admin/login', (req, res) => {
     const { username, password } = req.body || {};
@@ -400,15 +536,53 @@ export function createApiRouter(io) {
         totalCoins,
         totalDiamonds,
         pendingOrders: store.coinOrders.filter((o) => o.status === 'pending').length,
+        pendingPayouts: store.payoutRequests.filter((p) => p.status === 'pending').length,
       },
       settings: getPublicSettings(),
       gifts: store.gifts,
       coinPacks: store.coinPacks,
       coinOrders: store.coinOrders.slice(-40).reverse(),
+      payoutRequests: store.payoutRequests.slice(-40).reverse(),
       users: allUsers,
       rooms: Array.from(rooms.values()).map(serializeRoomSummary),
       giftHistory: store.giftHistory.slice(-50).reverse(),
     });
+  });
+
+  router.post('/admin/payouts/:id/approve', requireOwnerAdmin, (req, res) => {
+    const payout = store.payoutRequests.find((p) => p.id === req.params.id);
+    if (!payout || payout.status !== 'pending') {
+      return res.status(400).json({ error: 'Pending payout request nahi mila.' });
+    }
+    payout.status = 'paid';
+    persistStore();
+    if (onlineUids.has(payout.uid)) {
+      for (const sid of onlineUids.get(payout.uid)) {
+        io.to(sid).emit('error:toast', `💸 Payout ${payout.id} (${payout.diamonds} 💎) paid!`);
+      }
+    }
+    res.json({ ok: true, payout });
+  });
+
+  router.post('/admin/payouts/:id/reject', requireOwnerAdmin, (req, res) => {
+    const payout = store.payoutRequests.find((p) => p.id === req.params.id);
+    if (!payout || payout.status !== 'pending') {
+      return res.status(400).json({ error: 'Pending payout request nahi mila.' });
+    }
+    payout.status = 'rejected';
+    const user = store.users[payout.uid];
+    if (user) {
+      user.diamonds = (user.diamonds || 0) + payout.diamonds;
+      const pub = getPublicUser(user);
+      if (onlineUids.has(user.uid)) {
+        for (const sid of onlineUids.get(user.uid)) {
+          io.to(sid).emit('user:updated', pub);
+          io.to(sid).emit('error:toast', `Payout ${payout.id} reject hua — ${payout.diamonds} 💎 refund ho gaye.`);
+        }
+      }
+    }
+    persistStore();
+    res.json({ ok: true, payout });
   });
 
   router.post('/admin/orders/:orderId/approve', requireOwnerAdmin, (req, res) => {

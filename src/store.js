@@ -94,6 +94,14 @@ export const CHALLENGES_CATALOG = [
   { id: 'moment', title: 'Post a Moment in Social Feed', actionKey: 'postedMoment', rewardPoints: 20, rewardCoins: 10 },
 ];
 
+export const SHOP_ITEMS = [
+  { id: 'frame-gold', type: 'frame', name: 'Gold Crown Frame', icon: '👑', cost: 200, style: 'gold' },
+  { id: 'frame-neon', type: 'frame', name: 'Cyber Neon Frame', icon: '⚡', cost: 500, style: 'neon' },
+  { id: 'vip-entry', type: 'vip', name: 'VIP Room Entry Banner', icon: '🌟', cost: 800, style: 'vip' },
+  { id: 'bubble-pink', type: 'bubble', name: 'Neon Pink Chat Bubble', icon: '💬', cost: 300, style: 'pink' },
+  { id: 'bubble-gold', type: 'bubble', name: 'Royal Gold Chat Bubble', icon: '✨', cost: 450, style: 'gold' },
+];
+
 const INITIAL_STORE = {
   nextUidNumber: 1002,
   nextRoomNumber: 8801,
@@ -115,6 +123,8 @@ const INITIAL_STORE = {
   gifts: DEFAULT_GIFTS,
   coinPacks: DEFAULT_COIN_PACKS,
   coinOrders: [],
+  payoutRequests: [],
+  directMessages: {},
   users: {
     'AP-1001': {
       uid: 'AP-1001',
@@ -127,6 +137,10 @@ const INITIAL_STORE = {
       charm: 500,
       giftsSentValue: 400,
       points: 1000,
+      unlockedItems: ['frame-gold', 'vip-entry'],
+      activeFrame: 'gold',
+      activeBubble: null,
+      hasVipEntry: true,
       role: 'owner',
       friends: [],
       pendingRequests: [],
@@ -188,6 +202,8 @@ function writeStoreToDb(targetStore) {
     upsertKv.run('gifts', JSON.stringify(targetStore.gifts));
     upsertKv.run('coinPacks', JSON.stringify(targetStore.coinPacks || DEFAULT_COIN_PACKS));
     upsertKv.run('coinOrders', JSON.stringify(targetStore.coinOrders || []));
+    upsertKv.run('payoutRequests', JSON.stringify(targetStore.payoutRequests || []));
+    upsertKv.run('directMessages', JSON.stringify(targetStore.directMessages || {}));
 
     const upsertUser = db.prepare('INSERT OR REPLACE INTO users (uid, username, data) VALUES (?, ?, ?)');
     for (const user of Object.values(targetStore.users)) {
@@ -246,6 +262,8 @@ function loadStore() {
     gifts: kv.gifts || INITIAL_STORE.gifts,
     coinPacks: kv.coinPacks || DEFAULT_COIN_PACKS,
     coinOrders: kv.coinOrders || [],
+    payoutRequests: kv.payoutRequests || [],
+    directMessages: kv.directMessages || {},
     users,
     moments,
     giftHistory,
@@ -314,6 +332,10 @@ export function createUser({ name, username = null, passwordHash = null, avatar 
     charm: 0,
     giftsSentValue: 0,
     points: 0,
+    unlockedItems: [],
+    activeFrame: null,
+    activeBubble: null,
+    hasVipEntry: false,
     role: 'player',
     friends: [],
     pendingRequests: [],
@@ -344,6 +366,10 @@ export function getPublicUser(user) {
     charm: user.charm || 0,
     giftsSentValue: user.giftsSentValue || 0,
     points: user.points || 0,
+    unlockedItems: user.unlockedItems || [],
+    activeFrame: user.activeFrame || null,
+    activeBubble: user.activeBubble || null,
+    hasVipEntry: Boolean(user.hasVipEntry),
     level: lvl.level,
     giftValueTotal: lvl.giftValueTotal,
     nextLevelThreshold: lvl.nextLevelThreshold,
