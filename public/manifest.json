@@ -4,8 +4,8 @@
   "description": "Voice-first social party game & multiplayer mini-games platform.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0f0d1a",
-  "theme_color": "#7c3aed",
+  "background_color": "#101210",
+  "theme_color": "#101210",
   "icons": [
     {
       "src": "/icon.svg",
