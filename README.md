@@ -1,0 +1,24 @@
+# Anyone Play
+
+Self-hosted voice-first social party game platform inspired by WePlay — built with full owner control over rooms, voice chat, mini-games, economy, gifts, and rewards.
+
+## Features Included in Base Build
+- **Live Voice Rooms & 8-Seat Stage:** Self-hosted WebRTC mesh audio + Socket.IO signaling + mic mute/unmute + speaking glow indicator.
+- **4 Playable Multiplayer Mini-Games:**
+  1. **Who's the Spy (`spy`)** — Private word assignment, clue round, voting, and coin rewards.
+  2. **Space Werewolf (`werewolf`)** — Crewmate vs Impostor roles, ship tasks, eliminations, emergency meetings, and voting.
+  3. **Mic Grab (`micgrab`)** — Lyric prompt race, grab-the-mic buzzer, and audience voting.
+  4. **Draw & Guess (`draw`)** — Live synced HTML5 Canvas drawing + real-time chat guess matching.
+- **Search & Matchmaking Engine:** Search rooms by Room ID / title / tags, filter by mode & language, Quick Match queue, and User UID (`AP-xxxx`) search + friends + Moments feed.
+- **Gift & Reward Economy:** Coins, Diamonds, animated room gift banners, daily check-in reward, and win rewards.
+- **Owner Control Panel:** Edit signup bonus, daily reward, win reward, host diamond split %, add/update gifts, and grant user coins directly from the app UI.
+
+## Run Locally
+```bash
+npm install
+npm start
+```
+Open `http://localhost:3000`.
+
+## Self-Hosting Later
+Deploy directly to any Node.js host (Render, Railway, Fly.io, or VPS) with `npm start` (`PORT` env supported). For production internet voice chat behind strict NATs, add a TURN server to `RTCPeerConnection` `iceServers` in `public/js/app.js`.

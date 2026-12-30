@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anyone Play — Voice Party & Mini-Games</title>
+  <meta name="theme-color" content="#7c3aed" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="/socket.io/socket.io.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top App Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-logo">🎮</span>
+        <div>
+          <h1 id="app-title">Anyone Play</h1>
+          <span class="uid-chip" id="header-uid">UID: ...</span>
+        </div>
+      </div>
+      <div class="wallet-bar">
+        <button id="btn-open-shop-top" class="pill coin-pill" style="cursor:pointer;color:white;">🪙 <strong id="header-coins">0</strong> +</button>
+        <span class="pill diamond-pill">💎 <strong id="header-diamonds">0</strong></span>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="main-content">
+      <!-- TAB: PARTY LOBBY -->
+      <section id="tab-party" class="tab-panel active">
+        <div class="search-row">
+          <input id="room-search-input" type="search" placeholder="Search Room ID (e.g. 8801) or title..." />
+          <button id="btn-open-create-room" class="btn primary">+ Room</button>
+        </div>
+
+        <h2 class="section-title">Quick Match Games</h2>
+        <div class="quick-grid">
+          <button class="game-card spy" data-quick-mode="spy">
+            <span class="game-icon">🕵️</span>
+            <span class="game-name">Who's the Spy</span>
+            <span class="game-sub">Word Bluff • 3-10P</span>
+          </button>
+          <button class="game-card werewolf" data-quick-mode="werewolf">
+            <span class="game-icon">🛸</span>
+            <span class="game-name">Space Werewolf</span>
+            <span class="game-sub">Deduction • 4-12P</span>
+          </button>
+          <button class="game-card micgrab" data-quick-mode="micgrab">
+            <span class="game-icon">🎤</span>
+            <span class="game-name">Mic Grab</span>
+            <span class="game-sub">Sing Race • 2-12P</span>
+          </button>
+          <button class="game-card draw" data-quick-mode="draw">
+            <span class="game-icon">🎨</span>
+            <span class="game-name">Draw &amp; Guess</span>
+            <span class="game-sub">Live Canvas • 2-10P</span>
+          </button>
+          <button class="game-card truthdare" data-quick-mode="truthdare">
+            <span class="game-icon">🎯</span>
+            <span class="game-name">Truth or Dare</span>
+            <span class="game-sub">Spin Wheel • 2-12P</span>
+          </button>
+          <button class="game-card wordchain" data-quick-mode="wordchain">
+            <span class="game-icon">🔤</span>
+            <span class="game-name">Word Chain</span>
+            <span class="game-sub">Fast Words • 2-10P</span>
+          </button>
+          <button class="game-card ludo" data-quick-mode="ludo">
+            <span class="game-icon">🎲</span>
+            <span class="game-name">Quick Ludo</span>
+            <span class="game-sub">Dice Race • 2-4P</span>
+          </button>
+          <button class="game-card voice" data-quick-mode="voice">
+            <span class="game-icon">🎙️</span>
+            <span class="game-name">Voice Lounge</span>
+            <span class="game-sub">8 Mic Seats • Hangout</span>
+          </button>
+        </div>
+
+        <div class="filter-bar">
+          <select id="filter-mode">
+            <option value="all">All Modes</option>
+            <option value="voice">🎙️ Voice Lounge</option>
+            <option value="spy">🕵️ Who's the Spy</option>
+            <option value="werewolf">🛸 Space Werewolf</option>
+            <option value="micgrab">🎤 Mic Grab</option>
+            <option value="draw">🎨 Draw &amp; Guess</option>
+            <option value="truthdare">🎯 Truth or Dare</option>
+            <option value="wordchain">🔤 Word Chain</option>
+            <option value="ludo">🎲 Quick Ludo</option>
+          </select>
+          <select id="filter-language">
+            <option value="all">All Languages</option>
+            <option value="hindi">Hindi / English</option>
+            <option value="english">English</option>
+          </select>
+        </div>
+
+        <h2 class="section-title">Live Rooms</h2>
+        <div id="rooms-list" class="rooms-list"></div>
+      </section>
+
+      <!-- TAB: SOCIAL / SEARCH UID -->
+      <section id="tab-social" class="tab-panel">
+        <div class="search-row">
+          <input id="user-search-input" type="search" placeholder="Search User UID (AP-1001) or name..." />
+          <button id="btn-search-users" class="btn secondary">Search</button>
+        </div>
+        <div id="user-search-results" class="stack-list"></div>
+
+        <h2 class="section-title">Friends &amp; Requests</h2>
+        <div id="friends-section" class="stack-list"></div>
+
+        <h2 class="section-title">Moments Feed</h2>
+        <div class="moment-composer">
+          <input id="moment-input" type="text" placeholder="Share a status or invite..." maxlength="240" />
+          <button id="btn-post-moment" class="btn primary">Post</button>
+        </div>
+        <div id="moments-list" class="stack-list"></div>
+      </section>
+
+      <!-- TAB: PROFILE & REWARDS -->
+      <section id="tab-profile" class="tab-panel">
+        <div class="card profile-card">
+          <div class="profile-head">
+            <div class="big-avatar" id="profile-avatar-preview">🎮</div>
+            <div>
+              <h2 id="profile-name-preview">Player</h2>
+              <p class="muted" id="profile-uid-preview">AP-1000</p>
+              <p class="muted" id="profile-stats-preview">🏅 Lv. 1 • ✨ Charm: 0 • ⭐ Points: 0</p>
+            </div>
+          </div>
+          <div style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:0.75rem;" class="muted">
+              <span id="profile-level-label">Level 1</span>
+              <span id="profile-level-xp">0 / 100 Gift Value</span>
+            </div>
+            <div style="height:8px;background:var(--surface-2);border-radius:999px;overflow:hidden;margin-top:4px;">
+              <div id="profile-level-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#f59e0b,#ec4899);"></div>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Nickname</label>
+            <input id="profile-name-input" type="text" maxlength="24" />
+          </div>
+          <div class="form-group">
+            <label>Avatar Emoji</label>
+            <div class="emoji-picker" id="avatar-picker">
+              <button type="button" class="emoji-btn">🎮</button>
+              <button type="button" class="emoji-btn">👑</button>
+              <button type="button" class="emoji-btn">🦊</button>
+              <button type="button" class="emoji-btn">🚀</button>
+              <button type="button" class="emoji-btn">🎧</button>
+              <button type="button" class="emoji-btn">🔥</button>
+              <button type="button" class="emoji-btn">🐼</button>
+              <button type="button" class="emoji-btn">💎</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Bio</label>
+            <input id="profile-bio-input" type="text" maxlength="120" />
+          </div>
+          <div class="btn-row">
+            <button id="btn-save-profile" class="btn primary">Save Profile</button>
+            <button id="btn-open-shop-profile" class="btn accent">🪙 Buy Coins</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>📅 7-Day Daily Login Rewards</h3>
+          <p class="muted" style="margin-bottom:8px;">Roz login karke claim karein — reward har din badhta jayega!</p>
+          <div id="streak-grid" class="streak-grid"></div>
+          <button id="btn-claim-daily" class="btn accent full-width" style="margin-top:8px;">🎁 Claim Today's Reward</button>
+        </div>
+
+        <div class="card">
+          <h3>🎯 Daily Challenges (Earn Points &amp; Coins)</h3>
+          <div id="challenges-list" class="stack-list" style="margin-top:8px;"></div>
+        </div>
+
+        <div class="card">
+          <h3>🔐 Account Sync &amp; Recovery</h3>
+          <p class="muted" id="auth-status-text">Guest mode active — apna username/password set karke kisi bhi device par coins &amp; UID recover karein.</p>
+          <div class="btn-row" style="margin-top:8px;">
+            <button id="btn-open-login" class="btn secondary">Login</button>
+            <button id="btn-open-register" class="btn primary">Register Account</button>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Bottom Nav (Player Game Only — Admin Portal is at /admin) -->
+    <nav class="bottom-nav" style="grid-template-columns: repeat(3, 1fr);">
+      <button class="nav-btn active" data-tab="party">🎉<span>Party</span></button>
+      <button class="nav-btn" data-tab="social">👥<span>Social</span></button>
+      <button class="nav-btn" data-tab="profile">👤<span>Profile</span></button>
+    </nav>
+
+    <!-- LIVE ROOM OVERLAY -->
+    <div id="room-view" class="room-view hidden">
+      <header class="room-header">
+        <div>
+          <h2 id="room-title">Room</h2>
+          <span class="room-meta" id="room-meta">ID: ----</span>
+        </div>
+        <div class="room-header-actions">
+          <button id="btn-add-bot" class="btn tiny secondary hidden">+ Bot</button>
+          <button id="btn-start-game" class="btn tiny primary hidden">Start Game</button>
+          <button id="btn-leave-room" class="btn tiny danger">Leave</button>
+        </div>
+      </header>
+
+      <!-- 8-Seat Voice Stage -->
+      <section class="voice-stage" id="voice-stage"></section>
+
+      <!-- Active Game Area -->
+      <section class="game-board" id="game-board"></section>
+
+      <!-- Chat Feed -->
+      <section class="room-chat" id="room-chat"></section>
+
+      <!-- Bottom Room Controls -->
+      <footer class="room-footer">
+        <button id="btn-mic-toggle" class="btn icon-btn mic-off" title="Toggle Mic">🔇</button>
+        <button id="btn-ptt" class="btn tiny secondary" title="Hold to Talk">PTT</button>
+        <button id="btn-open-gift" class="btn icon-btn gift-btn" title="Send Gift">🎁</button>
+        <input id="room-chat-input" type="text" placeholder="Type message or guess..." maxlength="200" />
+        <button id="btn-send-chat" class="btn primary">Send</button>
+      </footer>
+
+      <div id="gift-banner" class="gift-banner hidden"></div>
+      <div id="luxury-gift-overlay" class="luxury-overlay hidden"></div>
+    </div>
+
+    <!-- Create Room Modal -->
+    <div id="modal-create-room" class="modal hidden">
+      <div class="modal-card">
+        <h3>Create Room</h3>
+        <div class="form-group">
+          <label>Room Title</label>
+          <input id="create-room-title" type="text" placeholder="Anyone Play Party Room" maxlength="40" />
+        </div>
+        <div class="form-group">
+          <label>Game / Mode</label>
+          <select id="create-room-mode">
+            <option value="voice">🎙️ Voice Lounge</option>
+            <option value="spy">🕵️ Who's the Spy</option>
+            <option value="werewolf">🛸 Space Werewolf</option>
+            <option value="micgrab">🎤 Mic Grab</option>
+            <option value="draw">🎨 Draw &amp; Guess</option>
+            <option value="truthdare">🎯 Truth or Dare</option>
+            <option value="wordchain">🔤 Word Chain</option>
+            <option value="ludo">🎲 Quick Ludo</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Language</label>
+          <select id="create-room-lang">
+            <option value="Hindi / English">Hindi / English</option>
+            <option value="English">English</option>
+          </select>
+        </div>
+        <label class="checkbox-row">
+          <input id="create-room-private" type="checkbox" />
+          Private Room (Join by exact Room ID only)
+        </label>
+        <div class="btn-row">
+          <button id="btn-cancel-create-room" class="btn secondary">Cancel</button>
+          <button id="btn-confirm-create-room" class="btn primary">Create &amp; Join</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Gift Drawer Modal (WePlay Tiered Gifts + Quantity Combo) -->
+    <div id="modal-gift" class="modal hidden">
+      <div class="modal-card">
+        <h3>🎁 Send Gift</h3>
+        <div class="form-group">
+          <label>Select Recipient</label>
+          <select id="gift-recipient-select"></select>
+        </div>
+        <div class="gift-tier-tabs" id="gift-tier-tabs">
+          <button type="button" class="btn tiny primary" data-gift-tier="all">All</button>
+          <button type="button" class="btn tiny secondary" data-gift-tier="normal">🌹 Flowers</button>
+          <button type="button" class="btn tiny secondary" data-gift-tier="mid">👑 Mid</button>
+          <button type="button" class="btn tiny secondary" data-gift-tier="luxury">✈️ Luxury</button>
+        </div>
+        <div class="gift-qty-row" id="gift-qty-row">
+          <span class="muted">Qty:</span>
+          <button type="button" class="btn tiny primary" data-gift-qty="1">x1</button>
+          <button type="button" class="btn tiny secondary" data-gift-qty="5">x5</button>
+          <button type="button" class="btn tiny secondary" data-gift-qty="10">x10</button>
+        </div>
+        <div id="gift-catalog-grid" class="gift-grid"></div>
+        <button id="btn-close-gift" class="btn secondary full-width">Close</button>
+      </div>
+    </div>
+
+    <!-- Player Login / Register Modal -->
+    <div id="modal-auth" class="modal hidden">
+      <div class="modal-card">
+        <h3 id="auth-modal-title">Login Account</h3>
+        <div class="form-group">
+          <label>Username</label>
+          <input id="auth-username" type="text" placeholder="min 3 characters" maxlength="24" />
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input id="auth-password" type="password" placeholder="min 4 characters" />
+        </div>
+        <div class="form-group hidden" id="auth-nickname-group">
+          <label>Display Name</label>
+          <input id="auth-nickname" type="text" placeholder="Your gamer name" maxlength="24" />
+        </div>
+        <div class="btn-row">
+          <button id="btn-cancel-auth" class="btn secondary">Cancel</button>
+          <button id="btn-submit-auth" class="btn primary">Continue</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Host Seat Moderation Action Sheet -->
+    <div id="modal-seat-action" class="modal hidden">
+      <div class="modal-card">
+        <h3 id="seat-action-title">Seat Options</h3>
+        <div id="seat-action-buttons" class="stack-list"></div>
+        <button id="btn-close-seat-action" class="btn secondary full-width">Close</button>
+      </div>
+    </div>
+
+    <!-- Coin Buying Store Modal -->
+    <div id="modal-buy-coins" class="modal hidden">
+      <div class="modal-card" style="max-height:86vh;overflow-y:auto;">
+        <h3>🪙 Buy Coins</h3>
+        <p class="muted" id="shop-payment-info">UPI par pay karke Transaction ID daalein, ya instant demo mode me coins paayein.</p>
+        <div class="form-group">
+          <label>Payment / UPI Reference ID (Optional in Demo)</label>
+          <input id="shop-payment-ref" type="text" placeholder="e.g. UPI-92817263" maxlength="60" />
+        </div>
+        <div id="shop-packs-grid" class="quick-grid"></div>
+        <h4 class="section-title" style="margin-top:6px;">Recent Coin Orders</h4>
+        <div id="shop-orders-list" class="stack-list"></div>
+        <button id="btn-close-shop" class="btn secondary full-width">Close</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+    <div id="audio-container" class="hidden"></div>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

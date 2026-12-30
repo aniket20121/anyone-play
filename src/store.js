@@ -1,0 +1,380 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = path.join(__dirname, '..', 'data');
+const LEGACY_STORE_PATH = path.join(DATA_DIR, 'store.json');
+const DB_PATH = path.join(DATA_DIR, 'anyone-play.db');
+
+export const onlineUids = new Map(); // uid -> Set(socketIds)
+
+export const DEFAULT_GIFTS = [
+  { id: 'rose', name: 'Rose Flower', icon: '🌹', cost: 20, diamonds: 16, tier: 'normal' },
+  { id: 'bouquet', name: 'Flower Bouquet', icon: '💐', cost: 50, diamonds: 40, tier: 'normal' },
+  { id: 'bird', name: 'Love Bird', icon: '🕊️', cost: 100, diamonds: 80, tier: 'normal' },
+  { id: 'mic', name: 'Gold Mic', icon: '🎤', cost: 250, diamonds: 200, tier: 'mid' },
+  { id: 'crown', name: 'Party Crown', icon: '👑', cost: 500, diamonds: 400, tier: 'mid' },
+  { id: 'car', name: 'Super Car', icon: '🏎️', cost: 1000, diamonds: 800, tier: 'mid' },
+  { id: 'plane', name: 'Private Plane', icon: '✈️', cost: 5000, diamonds: 4000, tier: 'luxury' },
+  { id: 'castle', name: 'Royal Castle', icon: '🏰', cost: 10000, diamonds: 8000, tier: 'luxury' },
+];
+
+export const SPY_WORD_PAIRS = [
+  ['Coffee', 'Tea'],
+  ['Cricket', 'Football'],
+  ['Instagram', 'TikTok'],
+  ['Pizza', 'Burger'],
+  ['Guitar', 'Piano'],
+  ['iPhone', 'Android'],
+  ['Mango', 'Pineapple'],
+  ['Bus', 'Train'],
+  ['Sun', 'Moon'],
+  ['Doctor', 'Nurse'],
+];
+
+export const DRAW_WORDS = [
+  'Spaceship',
+  'Guitar',
+  'Pizza',
+  'Rainbow',
+  'Microphone',
+  'Elephant',
+  'Crown',
+  'Football',
+  'Ice Cream',
+  'Castle',
+  'Butterfly',
+  'Sunglasses',
+];
+
+export const MIC_GRAB_PROMPTS = [
+  'Dil',
+  'Pyar',
+  'Raat',
+  'Chand',
+  'Barish',
+  'Dost',
+  'Party',
+  'Dream',
+  'Fire',
+  'Dance',
+];
+
+export const TRUTH_PROMPTS = [
+  'Sabse embarrassing moment kaunsa tha?',
+  'Is room me sabse funny person kaun lagta hai aur kyun?',
+  'Aapne last time jhooth kab aur kyun bola tha?',
+  'Apna sabse weird talent batao!',
+  'Kisi ek dream destination ka naam batao jahan aap jaana chahte ho.',
+];
+
+export const DARE_PROMPTS = [
+  'Mic on karke 10 second tak apna favorite gaana gao!',
+  'Kisi bhi actor ki 1 line mimicry karke sunao.',
+  '15 second bina "Haan" ya "Na" bole room ke 2 sawalon ka jawab do!',
+  'Apni aawaz robot style me karke sabko hello bolo.',
+  'Kisi ek player ki tareef me 2 shayari lines banao!',
+];
+
+export const DAILY_STREAK_REWARDS = [25, 50, 75, 100, 125, 150, 175];
+
+export const DEFAULT_COIN_PACKS = [
+  { id: 'pack-500', name: 'Starter Pack', coins: 500, priceInr: 49, badge: 'Popular' },
+  { id: 'pack-1500', name: 'Party Pack', coins: 1500, priceInr: 129, badge: '+15% Bonus' },
+  { id: 'pack-5000', name: 'VIP Pack', coins: 5000, priceInr: 399, badge: 'Best Value' },
+  { id: 'pack-12000', name: 'Royal Pack', coins: 12000, priceInr: 899, badge: 'Mega' },
+];
+
+export const CHALLENGES_CATALOG = [
+  { id: 'seat', title: 'Take a Mic Seat in any Voice Room', actionKey: 'joinedSeat', rewardPoints: 25, rewardCoins: 15 },
+  { id: 'game', title: 'Play 1 Mini-Game Round', actionKey: 'playedGame', rewardPoints: 40, rewardCoins: 25 },
+  { id: 'gift', title: 'Send a Gift to any Player', actionKey: 'sentGift', rewardPoints: 50, rewardCoins: 30 },
+  { id: 'moment', title: 'Post a Moment in Social Feed', actionKey: 'postedMoment', rewardPoints: 20, rewardCoins: 10 },
+];
+
+const INITIAL_STORE = {
+  nextUidNumber: 1002,
+  nextRoomNumber: 8801,
+  settings: {
+    appName: 'Anyone Play',
+    signupBonusCoins: 25,
+    dailyRewardCoins: 25,
+    gameWinRewardCoins: 150,
+    hostDiamondSharePercent: 80,
+    allowGuestRooms: true,
+    maintenanceMode: false,
+    instantDemoTopup: false,
+    upiId: 'owner@upi',
+    stunUrl: process.env.STUN_URL || 'stun:stun.l.google.com:19302',
+    turnUrl: process.env.TURN_URL || '',
+    turnUsername: process.env.TURN_USERNAME || '',
+    turnCredential: process.env.TURN_CREDENTIAL || '',
+  },
+  gifts: DEFAULT_GIFTS,
+  coinPacks: DEFAULT_COIN_PACKS,
+  coinOrders: [],
+  users: {
+    'AP-1001': {
+      uid: 'AP-1001',
+      name: 'Owner Host',
+      avatar: '👑',
+      color: '#7c3aed',
+      bio: 'Founder of Anyone Play',
+      coins: 50000,
+      diamonds: 1200,
+      charm: 500,
+      giftsSentValue: 400,
+      points: 1000,
+      role: 'owner',
+      friends: [],
+      pendingRequests: [],
+      streakDay: 0,
+      lastDailyClaim: null,
+      dailyProgress: null,
+      createdAt: new Date().toISOString(),
+    },
+  },
+  moments: [
+    {
+      id: 'm-1',
+      uid: 'AP-1001',
+      authorName: 'Owner Host',
+      authorAvatar: '👑',
+      text: 'Welcome to Anyone Play! Voice room join karo ya Who’s the Spy / Mic Grab start karo.',
+      likes: 1,
+      createdAt: new Date().toISOString(),
+    },
+  ],
+  giftHistory: [],
+};
+
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+const db = new DatabaseSync(DB_PATH);
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  CREATE TABLE IF NOT EXISTS kv_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS users (
+    uid TEXT PRIMARY KEY,
+    username TEXT UNIQUE,
+    data TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS moments (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    data TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS gift_history (
+    id TEXT PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    data TEXT NOT NULL
+  );
+`);
+
+function writeStoreToDb(targetStore) {
+  db.exec('BEGIN');
+  try {
+    const upsertKv = db.prepare('INSERT OR REPLACE INTO kv_state (key, value) VALUES (?, ?)');
+    upsertKv.run('nextUidNumber', JSON.stringify(targetStore.nextUidNumber));
+    upsertKv.run('nextRoomNumber', JSON.stringify(targetStore.nextRoomNumber));
+    upsertKv.run('settings', JSON.stringify(targetStore.settings));
+    upsertKv.run('gifts', JSON.stringify(targetStore.gifts));
+    upsertKv.run('coinPacks', JSON.stringify(targetStore.coinPacks || DEFAULT_COIN_PACKS));
+    upsertKv.run('coinOrders', JSON.stringify(targetStore.coinOrders || []));
+
+    const upsertUser = db.prepare('INSERT OR REPLACE INTO users (uid, username, data) VALUES (?, ?, ?)');
+    for (const user of Object.values(targetStore.users)) {
+      upsertUser.run(user.uid, user.username || null, JSON.stringify(user));
+    }
+
+    const upsertMoment = db.prepare('INSERT OR REPLACE INTO moments (id, created_at, data) VALUES (?, ?, ?)');
+    for (const m of targetStore.moments) {
+      upsertMoment.run(m.id, m.createdAt || '', JSON.stringify(m));
+    }
+
+    const upsertGift = db.prepare('INSERT OR REPLACE INTO gift_history (id, ts, data) VALUES (?, ?, ?)');
+    for (const g of targetStore.giftHistory) {
+      upsertGift.run(g.id, Number(g.ts || 0), JSON.stringify(g));
+    }
+
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+function loadStore() {
+  const userCount = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
+  if (userCount === 0) {
+    let seed = structuredClone(INITIAL_STORE);
+    if (fs.existsSync(LEGACY_STORE_PATH)) {
+      try {
+        const legacy = JSON.parse(fs.readFileSync(LEGACY_STORE_PATH, 'utf8'));
+        seed = {
+          ...seed,
+          ...legacy,
+          settings: { ...INITIAL_STORE.settings, ...(legacy.settings || {}) },
+        };
+      } catch {
+        // Fall back to default seed
+      }
+    }
+    writeStoreToDb(seed);
+    return seed;
+  }
+
+  const kvRows = db.prepare('SELECT key, value FROM kv_state').all();
+  const kv = Object.fromEntries(kvRows.map((r) => [r.key, JSON.parse(r.value)]));
+  const users = Object.fromEntries(
+    db.prepare('SELECT uid, data FROM users').all().map((r) => [r.uid, JSON.parse(r.data)])
+  );
+  const moments = db.prepare('SELECT data FROM moments ORDER BY created_at ASC').all().map((r) => JSON.parse(r.data));
+  const giftHistory = db.prepare('SELECT data FROM gift_history ORDER BY ts ASC').all().map((r) => JSON.parse(r.data));
+
+  return {
+    nextUidNumber: kv.nextUidNumber ?? INITIAL_STORE.nextUidNumber,
+    nextRoomNumber: kv.nextRoomNumber ?? INITIAL_STORE.nextRoomNumber,
+    settings: { ...INITIAL_STORE.settings, ...(kv.settings || {}) },
+    gifts: kv.gifts || INITIAL_STORE.gifts,
+    coinPacks: kv.coinPacks || DEFAULT_COIN_PACKS,
+    coinOrders: kv.coinOrders || [],
+    users,
+    moments,
+    giftHistory,
+  };
+}
+
+export const store = loadStore();
+
+export function persistStore() {
+  try {
+    writeStoreToDb(store);
+  } catch (err) {
+    console.error('Failed to persist SQLite store:', err.message);
+  }
+}
+
+export function computeUserLevel(user) {
+  const giftValueTotal = (user.charm || 0) + (user.giftsSentValue || 0);
+  const level = 1 + Math.floor(Math.sqrt(giftValueTotal / 100));
+  const currentLevelFloor = ((level - 1) ** 2) * 100;
+  const nextLevelThreshold = (level ** 2) * 100;
+  return {
+    level,
+    giftValueTotal,
+    currentLevelFloor,
+    nextLevelThreshold,
+  };
+}
+
+export function ensureDailyProgress(user) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (!user.dailyProgress || user.dailyProgress.date !== today) {
+    user.dailyProgress = {
+      date: today,
+      joinedSeat: false,
+      playedGame: false,
+      sentGift: false,
+      postedMoment: false,
+      claimedIds: [],
+    };
+  }
+  return user.dailyProgress;
+}
+
+export function recordDailyAction(user, actionKey) {
+  if (!user) return;
+  const prog = ensureDailyProgress(user);
+  if (!prog[actionKey]) {
+    prog[actionKey] = true;
+    persistStore();
+  }
+}
+
+export function createUser({ name, username = null, passwordHash = null, avatar = '🎮', color = '#6366f1' }) {
+  const uid = `AP-${store.nextUidNumber++}`;
+  const user = {
+    uid,
+    username: username ? String(username).trim().toLowerCase().slice(0, 24) : null,
+    passwordHash,
+    name: String(name || `Player ${uid}`).trim().slice(0, 24),
+    avatar,
+    color,
+    bio: 'Ready to play & chat!',
+    coins: store.settings.signupBonusCoins,
+    diamonds: 0,
+    charm: 0,
+    giftsSentValue: 0,
+    points: 0,
+    role: 'player',
+    friends: [],
+    pendingRequests: [],
+    streakDay: 0,
+    lastDailyClaim: null,
+    dailyProgress: null,
+    createdAt: new Date().toISOString(),
+  };
+  store.users[uid] = user;
+  persistStore();
+  return user;
+}
+
+export function getPublicUser(user) {
+  if (!user) return null;
+  const isOnline = onlineUids.has(user.uid) && onlineUids.get(user.uid).size > 0;
+  const lvl = computeUserLevel(user);
+  return {
+    uid: user.uid,
+    username: user.username || null,
+    name: user.name,
+    avatar: user.avatar,
+    color: user.color,
+    bio: user.bio,
+    role: user.role,
+    coins: user.coins || 0,
+    diamonds: user.diamonds || 0,
+    charm: user.charm || 0,
+    giftsSentValue: user.giftsSentValue || 0,
+    points: user.points || 0,
+    level: lvl.level,
+    giftValueTotal: lvl.giftValueTotal,
+    nextLevelThreshold: lvl.nextLevelThreshold,
+    currentLevelFloor: lvl.currentLevelFloor,
+    streakDay: user.streakDay || 0,
+    lastDailyClaim: user.lastDailyClaim || null,
+    isOnline,
+    createdAt: user.createdAt,
+  };
+}
+
+export function getPublicSettings() {
+  const { turnCredential, ...safe } = store.settings;
+  return {
+    ...safe,
+    hasTurnConfigured: Boolean(store.settings.turnUrl),
+  };
+}
+
+export function getIceServers() {
+  const servers = [
+    { urls: store.settings.stunUrl || 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ];
+  if (store.settings.turnUrl) {
+    servers.push({
+      urls: store.settings.turnUrl,
+      username: store.settings.turnUsername || undefined,
+      credential: store.settings.turnCredential || undefined,
+    });
+  }
+  return servers;
+}

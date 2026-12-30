@@ -1,0 +1,897 @@
+import { renderGameBoard, drawIncomingStroke } from './games.js';
+
+const socket = io();
+const state = {
+  user: null,
+  token: localStorage.getItem('anyone_play_token') || '',
+  adminKey: localStorage.getItem('anyone_play_admin_key') || '',
+  settings: null,
+  gifts: [],
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  currentRoom: null,
+  secretState: null,
+  speakingUids: new Set(),
+  micOn: false,
+  localStream: null,
+  peers: new Map(), // remoteSocketId -> RTCPeerConnection
+};
+
+const clearCanvasRef = { current: null };
+
+// Helper API wrapper
+async function api(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  if (state.adminKey) headers['x-admin-key'] = state.adminKey;
+
+  const res = await fetch(`/api${path}`, {
+    ...options,
+    headers,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+function playChime(freq = 660) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+    setTimeout(() => ctx.close().catch(() => {}), 350);
+  } catch {
+    // Ignore autoplay blocks
+  }
+}
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add('hidden'), 3200);
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+// Init Session
+async function init() {
+  const savedUid = localStorage.getItem('anyone_play_uid');
+  const { user, settings, token } = await api('/auth/session', {
+    method: 'POST',
+    body: { uid: savedUid || undefined },
+  });
+  state.user = user;
+  state.settings = settings;
+  if (token) {
+    state.token = token;
+    localStorage.setItem('anyone_play_token', token);
+  }
+  localStorage.setItem('anyone_play_uid', user.uid);
+
+  const [giftRes, rtcRes] = await Promise.all([api('/gifts'), api('/rtc/config')]);
+  state.gifts = giftRes.gifts;
+  state.iceServers = rtcRes.iceServers || state.iceServers;
+
+  syncHeader();
+  socket.emit('auth:online', { uid: state.user.uid });
+  loadRooms();
+  loadSocial();
+  loadRewardsAndChallenges();
+  bindEvents();
+}
+
+function syncHeader() {
+  if (!state.user) return;
+  const lvl = state.user.level || 1;
+  document.getElementById('app-title').textContent = state.settings?.appName || 'Anyone Play';
+  document.getElementById('header-uid').textContent = `${state.user.avatar} ${state.user.name} • Lv.${lvl}`;
+  document.getElementById('header-coins').textContent = state.user.coins;
+  document.getElementById('header-diamonds').textContent = state.user.diamonds;
+
+  // Profile fields
+  document.getElementById('profile-avatar-preview').textContent = state.user.avatar;
+  document.getElementById('profile-name-preview').textContent = state.user.name;
+  document.getElementById('profile-uid-preview').textContent = `${state.user.uid} • Lv.${lvl}`;
+  document.getElementById('profile-stats-preview').textContent = `🏅 Lv.${lvl} • ✨ Charm: ${state.user.charm || 0} • ⭐ Points: ${state.user.points || 0}`;
+
+  const floor = state.user.currentLevelFloor || 0;
+  const nextT = state.user.nextLevelThreshold || 100;
+  const totalGv = state.user.giftValueTotal || 0;
+  const pct = Math.min(100, Math.max(0, Math.round(((totalGv - floor) / Math.max(1, nextT - floor)) * 100)));
+  document.getElementById('profile-level-label').textContent = `Level ${lvl}`;
+  document.getElementById('profile-level-xp').textContent = `${totalGv} / ${nextT} Gift Value`;
+  document.getElementById('profile-level-bar').style.width = `${pct}%`;
+
+  document.getElementById('profile-name-input').value = state.user.name;
+  document.getElementById('profile-bio-input').value = state.user.bio || '';
+  document.getElementById('auth-status-text').textContent = state.user.username
+    ? `✅ Registered as @${state.user.username} — aap kisi bhi device par login kar sakte hain.`
+    : 'Guest mode active — apna username/password set karke kisi bhi device par coins & UID recover karein.';
+}
+
+// Lobby & Search
+async function loadRooms() {
+  const q = document.getElementById('room-search-input').value.trim();
+  const mode = document.getElementById('filter-mode').value;
+  const language = document.getElementById('filter-language').value;
+  const params = new URLSearchParams({ q, mode, language });
+  const { rooms } = await api(`/rooms?${params.toString()}`);
+
+  const container = document.getElementById('rooms-list');
+  if (rooms.length === 0) {
+    container.innerHTML = `<div class="card muted">Koi room nahi mila. "+ Room" dabakar naya room banayein!</div>`;
+    return;
+  }
+
+  container.innerHTML = rooms
+    .map(
+      (r) => `
+      <div class="room-item" data-join-room="${r.roomId}">
+        <div>
+          <div class="room-item-title">${r.modeIcon} ${escapeHtml(r.title)}</div>
+          <div class="room-item-sub">ID: ${r.roomId} • ${escapeHtml(r.modeLabel)} • ${escapeHtml(r.language)}</div>
+        </div>
+        <div class="pill">👥 ${r.playerCount}/${r.maxPlayers}</div>
+      </div>`
+    )
+    .join('');
+
+  container.querySelectorAll('[data-join-room]').forEach((el) => {
+    el.onclick = () => joinRoom(el.dataset.joinRoom);
+  });
+}
+
+function joinRoom(roomId) {
+  state.secretState = null;
+  socket.emit('room:join', { roomId, uid: state.user.uid });
+  document.getElementById('room-view').classList.remove('hidden');
+}
+
+async function leaveRoom() {
+  stopMic();
+  for (const pc of state.peers.values()) pc.close();
+  state.peers.clear();
+  socket.emit('room:leave');
+  state.currentRoom = null;
+  state.secretState = null;
+  document.getElementById('room-view').classList.add('hidden');
+  loadRooms();
+}
+
+// Render Live Room
+function renderRoom() {
+  const room = state.currentRoom;
+  if (!room) return;
+  const isHost = room.hostUid === state.user.uid;
+
+  document.getElementById('room-title').textContent = `${room.modeIcon} ${room.title}`;
+  document.getElementById('room-meta').textContent = `Room ID: ${room.roomId} • ${room.participants.length} online`;
+
+  document.getElementById('btn-start-game').classList.toggle('hidden', !isHost);
+  document.getElementById('btn-add-bot').classList.toggle('hidden', !isHost);
+
+  // 8-Seat Voice Stage
+  const stage = document.getElementById('voice-stage');
+  stage.innerHTML = room.seats
+    .map((seat) => {
+      if (seat.locked) {
+        return `<div class="seat-box" data-seat="${seat.index}"><div class="seat-avatar">🔒</div><div class="seat-name">Locked</div></div>`;
+      }
+      if (!seat.occupant) {
+        return `<div class="seat-box" data-seat="${seat.index}"><div class="seat-avatar">+</div><div class="seat-name">Seat ${seat.index + 1}</div></div>`;
+      }
+      const occ = seat.occupant;
+      const isSpeaking = state.speakingUids.has(occ.uid) && !seat.muted;
+      return `
+        <div class="seat-box ${isSpeaking ? 'speaking' : ''}" data-seat="${seat.index}" data-uid="${occ.uid}">
+          <span class="seat-badge">${seat.muted ? '🔇' : '🎙️'}</span>
+          <div class="seat-avatar">${occ.avatar}</div>
+          <div class="seat-name">${occ.isHost ? '👑 ' : ''}${escapeHtml(occ.name)}</div>
+          <div class="muted" style="font-size:0.62rem;">Lv.${occ.level || 1}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  stage.querySelectorAll('.seat-box').forEach((box) => {
+    box.onclick = () => {
+      const idx = Number(box.dataset.seat);
+      const seat = room.seats[idx];
+      if (isHost && seat.uid !== state.user.uid) {
+        openSeatActionMenu(seat);
+        return;
+      }
+      if (!seat.occupant && !seat.locked) {
+        socket.emit('seat:take', { seatIndex: idx });
+      } else if (seat.uid === state.user.uid) {
+        socket.emit('seat:leave');
+      } else if (seat.uid) {
+        openGiftModal(seat.uid);
+      }
+    };
+  });
+
+  // Game Board
+  renderGameBoard({
+    container: document.getElementById('game-board'),
+    room,
+    currentUser: state.user,
+    secretState: state.secretState,
+    socket,
+    onClearCanvasRef: clearCanvasRef,
+  });
+
+  // Chat
+  const chatBox = document.getElementById('room-chat');
+  chatBox.innerHTML = room.chat
+    .map((m) =>
+      m.type === 'system'
+        ? `<div class="chat-msg system">${escapeHtml(m.text)}</div>`
+        : `<div class="chat-msg"><strong>${m.avatar} ${escapeHtml(m.name)}:</strong> ${escapeHtml(m.text)}</div>`
+    )
+    .join('');
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+// WebRTC Voice Engine
+async function toggleMic() {
+  if (state.micOn) {
+    stopMic();
+    socket.emit('seat:mute', { muted: true });
+    return;
+  }
+  try {
+    state.localStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+    state.micOn = true;
+    const btn = document.getElementById('btn-mic-toggle');
+    btn.textContent = '🎙️';
+    btn.classList.remove('mic-off');
+    btn.classList.add('mic-on');
+    socket.emit('seat:mute', { muted: false });
+    setupSpeakingDetector(state.localStream);
+    connectVoicePeers();
+  } catch {
+    showToast('Mic permission nahi mili ya mic unavailable hai.');
+  }
+}
+
+function stopMic() {
+  state.micOn = false;
+  if (state.localStream) {
+    state.localStream.getTracks().forEach((t) => t.stop());
+    state.localStream = null;
+  }
+  const btn = document.getElementById('btn-mic-toggle');
+  btn.textContent = '🔇';
+  btn.classList.remove('mic-on');
+  btn.classList.add('mic-off');
+  socket.emit('voice:speaking', { speaking: false });
+}
+
+function setupSpeakingDetector(stream) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  const ctx = new AudioCtx();
+  const src = ctx.createMediaStreamSource(stream);
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 256;
+  src.connect(analyser);
+  const data = new Uint8Array(analyser.frequencyBinCount);
+  let lastSpeaking = false;
+
+  const tick = () => {
+    if (!state.micOn) {
+      ctx.close().catch(() => {});
+      return;
+    }
+    analyser.getByteFrequencyData(data);
+    const avg = data.reduce((a, b) => a + b, 0) / data.length;
+    const speaking = avg > 16;
+    if (speaking !== lastSpeaking) {
+      lastSpeaking = speaking;
+      socket.emit('voice:speaking', { speaking });
+      if (speaking) state.speakingUids.add(state.user.uid);
+      else state.speakingUids.delete(state.user.uid);
+      renderRoom();
+    }
+    requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+function getOrCreatePeer(remoteSocketId) {
+  if (state.peers.has(remoteSocketId)) return state.peers.get(remoteSocketId);
+  const pc = new RTCPeerConnection({
+    iceServers: state.iceServers,
+  });
+  if (state.localStream) {
+    state.localStream.getTracks().forEach((track) => pc.addTrack(track, state.localStream));
+  }
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      socket.emit('webrtc:ice', { targetSocketId: remoteSocketId, candidate: e.candidate });
+    }
+  };
+  pc.ontrack = (e) => {
+    let audio = document.getElementById(`audio-${remoteSocketId}`);
+    if (!audio) {
+      audio = document.createElement('audio');
+      audio.id = `audio-${remoteSocketId}`;
+      audio.autoplay = true;
+      document.getElementById('audio-container').appendChild(audio);
+    }
+    audio.srcObject = e.streams[0];
+  };
+  state.peers.set(remoteSocketId, pc);
+  return pc;
+}
+
+async function connectVoicePeers() {
+  if (!state.currentRoom) return;
+  for (const p of state.currentRoom.participants) {
+    if (!p.socketId || p.socketId === socket.id || p.isBot) continue;
+    const pc = getOrCreatePeer(p.socketId);
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    socket.emit('webrtc:offer', { targetSocketId: p.socketId, offer });
+  }
+}
+
+function openSeatActionMenu(seat) {
+  const modal = document.getElementById('modal-seat-action');
+  const title = document.getElementById('seat-action-title');
+  const list = document.getElementById('seat-action-buttons');
+  const occ = seat.occupant;
+
+  title.textContent = occ ? `${occ.avatar} ${occ.name} (Seat ${seat.index + 1})` : `Seat ${seat.index + 1} Controls`;
+  const actions = [];
+
+  if (occ) {
+    actions.push({ label: '🎁 Send Gift', cls: 'primary', fn: () => openGiftModal(occ.uid) });
+    if (!occ.isBot) {
+      actions.push({ label: '🔇 Force Mute Mic', cls: 'secondary', fn: () => socket.emit('seat:force-mute', { targetUid: occ.uid }) });
+    }
+    actions.push({ label: '🚪 Kick from Room', cls: 'danger', fn: () => socket.emit('room:kick', { targetUid: occ.uid }) });
+  } else if (!seat.locked) {
+    actions.push({ label: '🎙️ Take This Seat', cls: 'primary', fn: () => socket.emit('seat:take', { seatIndex: seat.index }) });
+  }
+  actions.push({
+    label: seat.locked ? '🔓 Unlock Seat' : '🔒 Lock Seat',
+    cls: 'secondary',
+    fn: () => socket.emit('seat:lock', { seatIndex: seat.index, locked: !seat.locked }),
+  });
+
+  list.innerHTML = '';
+  for (const act of actions) {
+    const btn = document.createElement('button');
+    btn.className = `btn ${act.cls} full-width`;
+    btn.textContent = act.label;
+    btn.onclick = () => {
+      modal.classList.add('hidden');
+      act.fn();
+    };
+    list.appendChild(btn);
+  }
+  modal.classList.remove('hidden');
+}
+
+// Gifts (WePlay Tiered + Quantity Combo)
+let selectedGiftTier = 'all';
+let selectedGiftQty = 1;
+
+function renderGiftGrid() {
+  const select = document.getElementById('gift-recipient-select');
+  const grid = document.getElementById('gift-catalog-grid');
+  const filtered = state.gifts.filter((g) => selectedGiftTier === 'all' || (g.tier || 'normal') === selectedGiftTier);
+  grid.innerHTML = filtered
+    .map(
+      (g) => `
+      <button class="gift-item ${(g.tier || 'normal') === 'luxury' ? 'luxury' : ''}" data-gift-id="${g.id}">
+        <div style="font-size:1.5rem;">${g.icon}</div>
+        <div style="font-size:0.78rem;font-weight:700;">${escapeHtml(g.name)}</div>
+        <div class="muted">🪙 ${g.cost * selectedGiftQty}</div>
+      </button>
+    `
+    )
+    .join('');
+
+  grid.querySelectorAll('[data-gift-id]').forEach((btn) => {
+    btn.onclick = () => {
+      socket.emit('gift:send', {
+        targetUid: select.value,
+        giftId: btn.dataset.giftId,
+        qty: selectedGiftQty,
+      });
+      document.getElementById('modal-gift').classList.add('hidden');
+    };
+  });
+}
+
+function openGiftModal(preselectUid) {
+  if (!state.currentRoom) return;
+  const select = document.getElementById('gift-recipient-select');
+  const recipients = state.currentRoom.participants.filter((p) => p.uid !== state.user.uid);
+  if (recipients.length === 0) {
+    recipients.push(state.currentRoom.participants[0]);
+  }
+  select.innerHTML = recipients
+    .map((p) => `<option value="${p.uid}">${p.avatar} ${escapeHtml(p.name)} (${p.uid})</option>`)
+    .join('');
+  if (preselectUid) select.value = preselectUid;
+
+  document.querySelectorAll('#gift-tier-tabs [data-gift-tier]').forEach((tBtn) => {
+    tBtn.onclick = () => {
+      selectedGiftTier = tBtn.dataset.giftTier;
+      document.querySelectorAll('#gift-tier-tabs [data-gift-tier]').forEach((b) => {
+        b.classList.toggle('primary', b === tBtn);
+        b.classList.toggle('secondary', b !== tBtn);
+      });
+      renderGiftGrid();
+    };
+  });
+
+  document.querySelectorAll('#gift-qty-row [data-gift-qty]').forEach((qBtn) => {
+    qBtn.onclick = () => {
+      selectedGiftQty = Number(qBtn.dataset.giftQty);
+      document.querySelectorAll('#gift-qty-row [data-gift-qty]').forEach((b) => {
+        b.classList.toggle('primary', b === qBtn);
+        b.classList.toggle('secondary', b !== qBtn);
+      });
+      renderGiftGrid();
+    };
+  });
+
+  renderGiftGrid();
+  document.getElementById('modal-gift').classList.remove('hidden');
+}
+
+// Social & Friends
+async function loadSocial() {
+  const [{ user, friends, pendingRequests }, { moments }] = await Promise.all([
+    api(`/users/${state.user.uid}`),
+    api('/moments'),
+  ]);
+  state.user = user;
+  syncHeader();
+
+  const friendsEl = document.getElementById('friends-section');
+  const reqHtml = pendingRequests
+    .map(
+      (u) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>${u.avatar} ${escapeHtml(u.name)} (${u.uid})</span>
+        <button class="btn tiny primary" data-accept-uid="${u.uid}">Accept</button>
+      </div>`
+    )
+    .join('');
+  const frHtml = friends
+    .map(
+      (u) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>${u.avatar} <strong>${escapeHtml(u.name)}</strong> <span class="muted">(${u.uid})</span></span>
+        <span class="pill">Friend</span>
+      </div>`
+    )
+    .join('');
+  friendsEl.innerHTML = reqHtml + (frHtml || '<div class="muted">Abhi koi friend nahi hai. UID search karke add karein.</div>');
+
+  friendsEl.querySelectorAll('[data-accept-uid]').forEach((btn) => {
+    btn.onclick = async () => {
+      await api('/friends/accept', { method: 'POST', body: { uid: state.user.uid, requesterUid: btn.dataset.acceptUid } });
+      showToast('Friend request accepted!');
+      loadSocial();
+    };
+  });
+
+  document.getElementById('moments-list').innerHTML = moments
+    .map(
+      (m) => `<div class="card">
+        <div><strong>${m.authorAvatar} ${escapeHtml(m.authorName)}</strong> <span class="muted">${m.uid}</span></div>
+        <div style="margin-top:6px;">${escapeHtml(m.text)}</div>
+      </div>`
+    )
+    .join('');
+}
+
+async function searchUsers() {
+  const q = document.getElementById('user-search-input').value.trim();
+  const { users } = await api(`/users?q=${encodeURIComponent(q)}`);
+  const box = document.getElementById('user-search-results');
+  box.innerHTML = users
+    .filter((u) => u.uid !== state.user.uid)
+    .map(
+      (u) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
+        <span>${u.avatar} <strong>${escapeHtml(u.name)}</strong> <span class="muted">${u.uid}</span></span>
+        <button class="btn tiny primary" data-add-uid="${u.uid}">+ Add</button>
+      </div>`
+    )
+    .join('');
+  box.querySelectorAll('[data-add-uid]').forEach((b) => {
+    b.onclick = async () => {
+      await api('/friends/add', { method: 'POST', body: { fromUid: state.user.uid, targetUid: b.dataset.addUid } });
+      showToast('Friend added!');
+      loadSocial();
+    };
+  });
+}
+
+async function loadRewardsAndChallenges() {
+  if (!state.user) return;
+  const [streakRes, chRes] = await Promise.all([
+    api(`/rewards/status/${state.user.uid}`),
+    api(`/challenges/${state.user.uid}`),
+  ]);
+
+  const grid = document.getElementById('streak-grid');
+  grid.innerHTML = streakRes.schedule
+    .map((amt, idx) => {
+      const day = idx + 1;
+      const isClaimed = day <= streakRes.streakDay && (streakRes.claimedToday || day < streakRes.nextDay);
+      const isToday = !streakRes.claimedToday && day === streakRes.nextDay;
+      return `<div class="streak-day ${isClaimed ? 'claimed' : ''} ${isToday ? 'today' : ''}">
+        <div><strong>Day ${day}</strong></div>
+        <div>🪙 ${amt}</div>
+        <div class="muted">${isClaimed ? '✅' : isToday ? 'Today' : '🔒'}</div>
+      </div>`;
+    })
+    .join('');
+
+  const claimBtn = document.getElementById('btn-claim-daily');
+  claimBtn.textContent = streakRes.claimedToday
+    ? '✅ Claimed Today (Kal wapas aayein)'
+    : `🎁 Claim Day ${streakRes.nextDay} (+${streakRes.nextRewardCoins} 🪙)`;
+  claimBtn.disabled = streakRes.claimedToday;
+
+  const chBox = document.getElementById('challenges-list');
+  chBox.innerHTML = chRes.challenges
+    .map(
+      (c) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;">
+        <div>
+          <div style="font-size:0.84rem;font-weight:600;">${escapeHtml(c.title)}</div>
+          <div class="muted">+${c.rewardPoints} ⭐ • +${c.rewardCoins} 🪙</div>
+        </div>
+        ${c.claimed
+          ? '<span class="pill">✅ Claimed</span>'
+          : c.completed
+            ? `<button class="btn tiny primary" data-claim-ch="${c.id}">Claim</button>`
+            : '<span class="muted">In Progress</span>'}
+      </div>`
+    )
+    .join('');
+
+  chBox.querySelectorAll('[data-claim-ch]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        const res = await api('/challenges/claim', {
+          method: 'POST',
+          body: { uid: state.user.uid, challengeId: b.dataset.claimCh },
+        });
+        state.user = res.user;
+        syncHeader();
+        showToast(`🎯 +${res.rewardPoints} ⭐ Points & +${res.rewardCoins} 🪙 Coins!`);
+        loadRewardsAndChallenges();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+  });
+}
+
+async function openCoinShop() {
+  const data = await api(`/shop/packs?uid=${encodeURIComponent(state.user.uid)}`);
+  document.getElementById('shop-payment-info').textContent = data.instantDemoTopup
+    ? '⚡ Instant Demo Mode active hai — pack select karte hi coins turant milenge!'
+    : `UPI ID: ${data.upiId} par pay karke Transaction ID daalein; Admin approve karte hi coins milenge.`;
+
+  const grid = document.getElementById('shop-packs-grid');
+  grid.innerHTML = data.packs
+    .map(
+      (p) => `<button type="button" class="game-card voice" data-buy-pack="${p.id}">
+        <span class="game-sub">${escapeHtml(p.badge || 'Coin Pack')}</span>
+        <span class="game-name">🪙 ${p.coins} Coins</span>
+        <span class="game-sub">₹${p.priceInr} • ${escapeHtml(p.name)}</span>
+      </button>`
+    )
+    .join('');
+
+  grid.querySelectorAll('[data-buy-pack]').forEach((btn) => {
+    btn.onclick = async () => {
+      const paymentRef = document.getElementById('shop-payment-ref').value.trim();
+      try {
+        const res = await api('/shop/buy', {
+          method: 'POST',
+          body: { uid: state.user.uid, packId: btn.dataset.buyPack, paymentRef },
+        });
+        state.user = res.user;
+        syncHeader();
+        showToast(res.message);
+        openCoinShop();
+      } catch (err) {
+        showToast(err.message);
+      }
+    };
+  });
+
+  const ordersEl = document.getElementById('shop-orders-list');
+  ordersEl.innerHTML = data.orders.length
+    ? data.orders
+        .map(
+          (o) => `<div class="muted">${o.id} • 🪙 ${o.coins} (₹${o.priceInr}) — <strong>${o.status.toUpperCase()}</strong></div>`
+        )
+        .join('')
+    : '<div class="muted">Abhi koi order nahi hai.</div>';
+
+  document.getElementById('modal-buy-coins').classList.remove('hidden');
+}
+
+// DOM & Socket Events
+function bindEvents() {
+  document.querySelectorAll('.nav-btn').forEach((btn) => {
+    btn.onclick = () => {
+      document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+      if (btn.dataset.tab === 'social') loadSocial();
+      if (btn.dataset.tab === 'profile') loadRewardsAndChallenges();
+    };
+  });
+
+  document.getElementById('btn-open-shop-top').onclick = openCoinShop;
+  document.getElementById('btn-open-shop-profile').onclick = openCoinShop;
+  document.getElementById('btn-close-shop').onclick = () =>
+    document.getElementById('modal-buy-coins').classList.add('hidden');
+
+  document.getElementById('room-search-input').oninput = loadRooms;
+  document.getElementById('filter-mode').onchange = loadRooms;
+  document.getElementById('filter-language').onchange = loadRooms;
+
+  document.querySelectorAll('[data-quick-mode]').forEach((card) => {
+    card.onclick = async () => {
+      const { room } = await api('/matchmaking/quick', {
+        method: 'POST',
+        body: { uid: state.user.uid, mode: card.dataset.quickMode },
+      });
+      joinRoom(room.roomId);
+    };
+  });
+
+  document.getElementById('btn-open-create-room').onclick = () =>
+    document.getElementById('modal-create-room').classList.remove('hidden');
+  document.getElementById('btn-cancel-create-room').onclick = () =>
+    document.getElementById('modal-create-room').classList.add('hidden');
+  document.getElementById('btn-confirm-create-room').onclick = async () => {
+    const title = document.getElementById('create-room-title').value.trim();
+    const mode = document.getElementById('create-room-mode').value;
+    const language = document.getElementById('create-room-lang').value;
+    const isPrivate = document.getElementById('create-room-private').checked;
+    const { room } = await api('/rooms', {
+      method: 'POST',
+      body: { uid: state.user.uid, title, mode, language, isPrivate },
+    });
+    document.getElementById('modal-create-room').classList.add('hidden');
+    joinRoom(room.roomId);
+  };
+
+  document.getElementById('btn-leave-room').onclick = leaveRoom;
+  document.getElementById('btn-start-game').onclick = () => socket.emit('game:start');
+  document.getElementById('btn-add-bot').onclick = () => socket.emit('room:add-bot');
+  document.getElementById('btn-mic-toggle').onclick = toggleMic;
+  const pttBtn = document.getElementById('btn-ptt');
+  pttBtn.onpointerdown = () => { if (!state.micOn) toggleMic(); };
+  pttBtn.onpointerup = () => { if (state.micOn) toggleMic(); };
+  pttBtn.onpointerleave = () => { if (state.micOn) toggleMic(); };
+  document.getElementById('btn-open-gift').onclick = () => openGiftModal();
+  document.getElementById('btn-close-gift').onclick = () =>
+    document.getElementById('modal-gift').classList.add('hidden');
+
+  const sendChat = () => {
+    const input = document.getElementById('room-chat-input');
+    const text = input.value.trim();
+    if (!text) return;
+    socket.emit('chat:send', { text });
+    input.value = '';
+  };
+  document.getElementById('btn-send-chat').onclick = sendChat;
+  document.getElementById('room-chat-input').onkeydown = (e) => {
+    if (e.key === 'Enter') sendChat();
+  };
+
+  // Social
+  document.getElementById('btn-search-users').onclick = searchUsers;
+  document.getElementById('btn-post-moment').onclick = async () => {
+    const input = document.getElementById('moment-input');
+    const text = input.value.trim();
+    if (!text) return;
+    await api('/moments', { method: 'POST', body: { uid: state.user.uid, text } });
+    input.value = '';
+    loadSocial();
+  };
+
+  // Profile
+  document.querySelectorAll('#avatar-picker .emoji-btn').forEach((btn) => {
+    btn.onclick = () => {
+      state.user.avatar = btn.textContent;
+      document.getElementById('profile-avatar-preview').textContent = btn.textContent;
+    };
+  });
+
+  document.getElementById('btn-save-profile').onclick = async () => {
+    const name = document.getElementById('profile-name-input').value.trim();
+    const bio = document.getElementById('profile-bio-input').value.trim();
+    const { user } = await api('/auth/session', {
+      method: 'POST',
+      body: { uid: state.user.uid, name, avatar: state.user.avatar, bio },
+    });
+    state.user = user;
+    syncHeader();
+    showToast('Profile saved!');
+  };
+
+  document.getElementById('btn-claim-daily').onclick = async () => {
+    try {
+      const res = await api('/rewards/daily', { method: 'POST', body: { uid: state.user.uid } });
+      state.user = res.user;
+      syncHeader();
+      loadRewardsAndChallenges();
+      showToast(`🎁 Day ${res.day}: +${res.bonus} coins mil gaye!`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // Auth Modal (Login / Register) & Host Seat Menu
+  let authMode = 'login';
+  const openAuthModal = (mode) => {
+    authMode = mode;
+    document.getElementById('auth-modal-title').textContent = mode === 'register' ? 'Register Account' : 'Login Account';
+    document.getElementById('auth-nickname-group').classList.toggle('hidden', mode !== 'register');
+    document.getElementById('modal-auth').classList.remove('hidden');
+  };
+  document.getElementById('btn-open-login').onclick = () => openAuthModal('login');
+  document.getElementById('btn-open-register').onclick = () => openAuthModal('register');
+  document.getElementById('btn-cancel-auth').onclick = () =>
+    document.getElementById('modal-auth').classList.add('hidden');
+  document.getElementById('btn-close-seat-action').onclick = () =>
+    document.getElementById('modal-seat-action').classList.add('hidden');
+
+  document.getElementById('btn-submit-auth').onclick = async () => {
+    const username = document.getElementById('auth-username').value.trim();
+    const password = document.getElementById('auth-password').value;
+    const name = document.getElementById('auth-nickname').value.trim();
+    try {
+      const endpoint = authMode === 'register' ? '/auth/register' : '/auth/login';
+      const res = await api(endpoint, {
+        method: 'POST',
+        body: authMode === 'register' ? { username, password, name } : { username, password },
+      });
+      state.user = res.user;
+      state.token = res.token;
+      localStorage.setItem('anyone_play_uid', res.user.uid);
+      localStorage.setItem('anyone_play_token', res.token);
+      socket.emit('auth:online', { uid: res.user.uid });
+      syncHeader();
+      loadSocial();
+      document.getElementById('modal-auth').classList.add('hidden');
+      showToast(authMode === 'register' ? `Account created! UID: ${res.user.uid}` : `Welcome back, ${res.user.name}!`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  // Socket Listeners
+  socket.on('connect', () => {
+    if (state.user?.uid) socket.emit('auth:online', { uid: state.user.uid });
+  });
+  socket.on('rooms:updated', loadRooms);
+  socket.on('room:state', (room) => {
+    state.currentRoom = room;
+    renderRoom();
+  });
+  socket.on('game:secret', (secret) => {
+    state.secretState = secret;
+    renderRoom();
+  });
+  socket.on('chat:message', (msg) => {
+    if (!state.currentRoom) return;
+    state.currentRoom.chat.push(msg);
+    renderRoom();
+  });
+  socket.on('draw:stroke', (stroke) => {
+    drawIncomingStroke(document.getElementById('game-board'), stroke);
+  });
+  socket.on('draw:clear', () => {
+    clearCanvasRef.current?.();
+  });
+  socket.on('gift:effect', ({ fromName, toName, gift, qty = 1, totalCost }) => {
+    const isLuxury = gift.tier === 'luxury' || (totalCost || gift.cost) >= 1000;
+    playChime(isLuxury ? 988 : 784);
+
+    if (isLuxury) {
+      const overlay = document.getElementById('luxury-gift-overlay');
+      overlay.innerHTML = `
+        <div class="luxury-icon">${gift.icon}</div>
+        <div class="luxury-title">${escapeHtml(fromName)} sent ${qty}x ${escapeHtml(gift.name)}!</div>
+        <div class="luxury-sub">To ${escapeHtml(toName)} • 🪙 ${totalCost || gift.cost} Coins</div>
+      `;
+      overlay.classList.remove('hidden');
+      clearTimeout(overlay._t);
+      overlay._t = setTimeout(() => overlay.classList.add('hidden'), 3400);
+      return;
+    }
+
+    const banner = document.getElementById('gift-banner');
+    banner.textContent = `${gift.icon} ${fromName} sent ${qty}x ${gift.name} to ${toName}!`;
+    banner.classList.remove('hidden');
+    clearTimeout(banner._t);
+    banner._t = setTimeout(() => banner.classList.add('hidden'), 3000);
+  });
+  socket.on('voice:force-muted', () => {
+    stopMic();
+    showToast('Host ne aapka mic mute kar diya hai.');
+  });
+  socket.on('room:kicked', (msg) => {
+    leaveRoom();
+    showToast(msg || 'Room se remove kiya gaya.');
+  });
+  socket.on('user:updated', (u) => {
+    state.user = u;
+    syncHeader();
+  });
+  socket.on('gifts:updated', (gifts) => {
+    state.gifts = gifts;
+  });
+  socket.on('settings:updated', (s) => {
+    state.settings = s;
+    syncHeader();
+  });
+  socket.on('voice:speaking', ({ uid, speaking }) => {
+    if (speaking) state.speakingUids.add(uid);
+    else state.speakingUids.delete(uid);
+    renderRoom();
+  });
+  socket.on('webrtc:offer', async ({ fromSocketId, offer }) => {
+    const pc = getOrCreatePeer(fromSocketId);
+    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    socket.emit('webrtc:answer', { targetSocketId: fromSocketId, answer });
+  });
+  socket.on('webrtc:answer', async ({ fromSocketId, answer }) => {
+    const pc = state.peers.get(fromSocketId);
+    if (pc) await pc.setRemoteDescription(new RTCSessionDescription(answer));
+  });
+  socket.on('webrtc:ice', async ({ fromSocketId, candidate }) => {
+    const pc = getOrCreatePeer(fromSocketId);
+    if (candidate) await pc.addIceCandidate(new RTCIceCandidate(candidate));
+  });
+  socket.on('error:toast', showToast);
+}
+
+init();
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}

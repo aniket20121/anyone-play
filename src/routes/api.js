@@ -1,0 +1,628 @@
+import express from 'express';
+import {
+  store,
+  persistStore,
+  createUser,
+  getPublicUser,
+  getPublicSettings,
+  getIceServers,
+  onlineUids,
+  DAILY_STREAK_REWARDS,
+  CHALLENGES_CATALOG,
+  ensureDailyProgress,
+  recordDailyAction,
+} from '../store.js';
+import {
+  OWNER_USERNAME,
+  verifyAdminPassword,
+  hashPassword,
+  verifyPassword,
+  createSessionToken,
+  verifySessionToken,
+} from '../auth.js';
+import {
+  rooms,
+  GAME_MODES,
+  createRoom,
+  serializeRoomSummary,
+} from '../games/engine.js';
+
+function requireOwnerAdmin(req, res, next) {
+  const adminKey = req.headers['x-admin-key'];
+  if (adminKey && verifyAdminPassword(adminKey)) {
+    return next();
+  }
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
+  const decoded = verifySessionToken(token);
+  if (decoded && decoded.role === 'owner') {
+    return next();
+  }
+  return res.status(401).json({ error: 'Owner Admin login zaroori hai.' });
+}
+
+export function createApiRouter(io) {
+  const router = express.Router();
+
+  router.get('/health', (_req, res) => {
+    res.json({
+      ok: true,
+      appName: store.settings.appName,
+      activeRooms: rooms.size,
+      totalUsers: Object.keys(store.users).length,
+    });
+  });
+
+  router.get('/rtc/config', (_req, res) => {
+    res.json({ iceServers: getIceServers() });
+  });
+
+  // Session / Profile / Auth
+  router.post('/auth/session', (req, res) => {
+    const { uid, name, avatar, color, bio } = req.body || {};
+    let user = uid && store.users[uid] ? store.users[uid] : null;
+    if (!user) {
+      user = createUser({ name, avatar, color });
+    } else {
+      if (name) user.name = String(name).trim().slice(0, 24);
+      if (avatar) user.avatar = String(avatar).slice(0, 8);
+      if (color) user.color = String(color).slice(0, 20);
+      if (typeof bio === 'string') user.bio = bio.trim().slice(0, 120);
+      persistStore();
+    }
+    const token = createSessionToken({ uid: user.uid, role: user.role });
+    res.json({ user: getPublicUser(user), settings: getPublicSettings(), token });
+  });
+
+  router.post('/auth/register', (req, res) => {
+    const { username, password, name, avatar } = req.body || {};
+    const cleanUser = String(username || '').trim().toLowerCase();
+    if (cleanUser.length < 3 || String(password || '').length < 4) {
+      return res.status(400).json({ error: 'Username (min 3) aur password (min 4) zaroori hain.' });
+    }
+    const taken = Object.values(store.users).some((u) => u.username === cleanUser);
+    if (taken) {
+      return res.status(409).json({ error: 'Ye username pehle se registered hai.' });
+    }
+    const user = createUser({
+      name: name || cleanUser,
+      username: cleanUser,
+      passwordHash: hashPassword(password),
+      avatar: avatar || '🎮',
+    });
+    const token = createSessionToken({ uid: user.uid, role: user.role });
+    res.json({ user: getPublicUser(user), settings: getPublicSettings(), token });
+  });
+
+  router.post('/auth/login', (req, res) => {
+    const { username, password } = req.body || {};
+    const cleanUser = String(username || '').trim().toLowerCase();
+    const user = Object.values(store.users).find((u) => u.username === cleanUser);
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return res.status(401).json({ error: 'Galat username ya password.' });
+    }
+    const token = createSessionToken({ uid: user.uid, role: user.role });
+    res.json({ user: getPublicUser(user), settings: getPublicSettings(), token });
+  });
+
+  router.get('/users/:uid', (req, res) => {
+    const user = store.users[req.params.uid];
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    res.json({
+      user: getPublicUser(user),
+      friends: user.friends.map((fid) => getPublicUser(store.users[fid])).filter(Boolean),
+      pendingRequests: user.pendingRequests.map((fid) => getPublicUser(store.users[fid])).filter(Boolean),
+    });
+  });
+
+  // Search & Room Discovery Engine
+  router.get('/rooms', (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const mode = String(req.query.mode || '').trim();
+    const language = String(req.query.language || '').trim().toLowerCase();
+
+    const list = [];
+    for (const room of rooms.values()) {
+      const exactIdMatch = q && room.roomId.toLowerCase() === q;
+      if (room.isPrivate && !exactIdMatch) continue;
+      if (mode && mode !== 'all' && room.mode !== mode) continue;
+      if (language && language !== 'all' && !room.language.toLowerCase().includes(language)) continue;
+      if (q) {
+        const haystack = `${room.roomId} ${room.title} ${room.tags.join(' ')} ${room.mode}`.toLowerCase();
+        if (!haystack.includes(q)) continue;
+      }
+      list.push(serializeRoomSummary(room));
+    }
+
+    list.sort((a, b) => b.playerCount - a.playerCount);
+    res.json({ rooms: list, modes: Object.values(GAME_MODES) });
+  });
+
+  router.post('/rooms', (req, res) => {
+    const { uid, title, mode, language, tags, isPrivate } = req.body || {};
+    const hostUser = store.users[uid];
+    if (!hostUser) return res.status(400).json({ error: 'Valid user UID required' });
+    const room = createRoom({ title, mode, language, tags, isPrivate, hostUser });
+    io.emit('rooms:updated');
+    res.json({ room: serializeRoomSummary(room) });
+  });
+
+  // Quick Matchmaking Queue
+  router.post('/matchmaking/quick', (req, res) => {
+    const { uid, mode = 'spy', language = 'Hindi / English' } = req.body || {};
+    const user = store.users[uid];
+    if (!user) return res.status(400).json({ error: 'Valid user UID required' });
+
+    let matchedRoom = null;
+    for (const room of rooms.values()) {
+      if (room.isPrivate) continue;
+      if (room.mode !== mode) continue;
+      const total = room.players.size + room.bots.length;
+      if (total < room.maxPlayers && room.game.status !== 'ended') {
+        matchedRoom = room;
+        break;
+      }
+    }
+
+    if (!matchedRoom) {
+      matchedRoom = createRoom({
+        title: `${GAME_MODES[mode]?.label || 'Party'} Match`,
+        mode,
+        language,
+        tags: ['quick-match', mode],
+        isPrivate: false,
+        hostUser: user,
+      });
+      io.emit('rooms:updated');
+    }
+
+    res.json({ room: serializeRoomSummary(matchedRoom) });
+  });
+
+  // User UID Search & Friends
+  router.get('/users', (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const results = Object.values(store.users)
+      .filter((u) => {
+        if (!q) return true;
+        return u.uid.toLowerCase().includes(q) || u.name.toLowerCase().includes(q);
+      })
+      .slice(0, 25)
+      .map(getPublicUser);
+    res.json({ users: results });
+  });
+
+  router.post('/friends/add', (req, res) => {
+    const { fromUid, targetUid } = req.body || {};
+    const from = store.users[fromUid];
+    const target = store.users[targetUid];
+    if (!from || !target || fromUid === targetUid) {
+      return res.status(400).json({ error: 'Invalid friend request' });
+    }
+    if (!from.friends.includes(targetUid)) {
+      from.friends.push(targetUid);
+    }
+    if (!target.friends.includes(fromUid) && !target.pendingRequests.includes(fromUid)) {
+      target.pendingRequests.push(fromUid);
+    }
+    persistStore();
+    res.json({ ok: true, mutual: target.friends.includes(fromUid) });
+  });
+
+  router.post('/friends/accept', (req, res) => {
+    const { uid, requesterUid } = req.body || {};
+    const user = store.users[uid];
+    const requester = store.users[requesterUid];
+    if (!user || !requester) return res.status(400).json({ error: 'Invalid request' });
+    user.pendingRequests = user.pendingRequests.filter((id) => id !== requesterUid);
+    if (!user.friends.includes(requesterUid)) user.friends.push(requesterUid);
+    if (!requester.friends.includes(uid)) requester.friends.push(uid);
+    persistStore();
+    res.json({ ok: true });
+  });
+
+  // Moments feed
+  router.get('/moments', (_req, res) => {
+    res.json({ moments: store.moments.slice().reverse().slice(0, 30) });
+  });
+
+  router.post('/moments', (req, res) => {
+    const { uid, text } = req.body || {};
+    const user = store.users[uid];
+    if (!user || !String(text || '').trim()) {
+      return res.status(400).json({ error: 'User and moment text required' });
+    }
+    const moment = {
+      id: `m-${Date.now()}`,
+      uid: user.uid,
+      authorName: user.name,
+      authorAvatar: user.avatar,
+      text: String(text).trim().slice(0, 240),
+      likes: 0,
+      createdAt: new Date().toISOString(),
+    };
+    store.moments.push(moment);
+    recordDailyAction(user, 'postedMoment');
+    persistStore();
+    res.json({ moment });
+  });
+
+  // 7-Day Daily Streak Reward (25, 50, 75, 100, 125, 150, 175)
+  router.get('/rewards/status/:uid', (req, res) => {
+    const user = store.users[req.params.uid];
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const claimedToday = user.lastDailyClaim === today;
+    const isConsecutive = user.lastDailyClaim === yesterday || claimedToday;
+    const effectiveStreak = isConsecutive ? (user.streakDay || 0) : 0;
+    const nextDay = claimedToday ? effectiveStreak : (effectiveStreak % 7) + 1;
+
+    res.json({
+      schedule: DAILY_STREAK_REWARDS,
+      streakDay: effectiveStreak,
+      nextDay,
+      claimedToday,
+      nextRewardCoins: DAILY_STREAK_REWARDS[(nextDay - 1) % 7],
+    });
+  });
+
+  router.post('/rewards/daily', (req, res) => {
+    const { uid } = req.body || {};
+    const user = store.users[uid];
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const today = new Date().toISOString().slice(0, 10);
+    if (user.lastDailyClaim === today) {
+      return res.status(400).json({ error: 'Aaj ka daily reward pehle hi claim ho chuka hai!' });
+    }
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const nextDay = user.lastDailyClaim === yesterday ? ((user.streakDay || 0) % 7) + 1 : 1;
+    const bonus = DAILY_STREAK_REWARDS[nextDay - 1];
+
+    user.coins = (user.coins || 0) + bonus;
+    user.streakDay = nextDay;
+    user.lastDailyClaim = today;
+    persistStore();
+    res.json({ ok: true, bonus, day: nextDay, coins: user.coins, user: getPublicUser(user) });
+  });
+
+  // Daily Challenges (earn Points + small Coins)
+  router.get('/challenges/:uid', (req, res) => {
+    const user = store.users[req.params.uid];
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const prog = ensureDailyProgress(user);
+    const list = CHALLENGES_CATALOG.map((c) => ({
+      ...c,
+      completed: Boolean(prog[c.actionKey]),
+      claimed: prog.claimedIds.includes(c.id),
+    }));
+    res.json({ challenges: list });
+  });
+
+  router.post('/challenges/claim', (req, res) => {
+    const { uid, challengeId } = req.body || {};
+    const user = store.users[uid];
+    const ch = CHALLENGES_CATALOG.find((c) => c.id === challengeId);
+    if (!user || !ch) return res.status(400).json({ error: 'Invalid challenge request' });
+    const prog = ensureDailyProgress(user);
+    if (!prog[ch.actionKey]) {
+      return res.status(400).json({ error: 'Pehle ye challenge complete karein!' });
+    }
+    if (prog.claimedIds.includes(ch.id)) {
+      return res.status(400).json({ error: 'Aaj ye challenge pehle hi claim ho chuka hai!' });
+    }
+    prog.claimedIds.push(ch.id);
+    user.points = (user.points || 0) + ch.rewardPoints;
+    user.coins = (user.coins || 0) + ch.rewardCoins;
+    persistStore();
+    res.json({ ok: true, user: getPublicUser(user), rewardPoints: ch.rewardPoints, rewardCoins: ch.rewardCoins });
+  });
+
+  // Coin Buying Store
+  router.get('/shop/packs', (req, res) => {
+    const uid = String(req.query.uid || '');
+    const orders = uid
+      ? store.coinOrders.filter((o) => o.uid === uid).slice(-10).reverse()
+      : [];
+    res.json({
+      packs: store.coinPacks,
+      upiId: store.settings.upiId || 'owner@upi',
+      instantDemoTopup: Boolean(store.settings.instantDemoTopup),
+      orders,
+    });
+  });
+
+  router.post('/shop/buy', (req, res) => {
+    const { uid, packId, paymentRef = '' } = req.body || {};
+    const user = store.users[uid];
+    const pack = store.coinPacks.find((p) => p.id === packId);
+    if (!user || !pack) return res.status(400).json({ error: 'Valid player aur coin pack select karein.' });
+
+    const autoApprove = Boolean(store.settings.instantDemoTopup);
+    const order = {
+      id: `ORD-${Date.now()}`,
+      uid: user.uid,
+      userName: user.name,
+      packId: pack.id,
+      packName: pack.name,
+      coins: pack.coins,
+      priceInr: pack.priceInr,
+      paymentRef: String(paymentRef || (autoApprove ? 'INSTANT-DEMO' : 'UPI-PENDING')).trim().slice(0, 60),
+      status: autoApprove ? 'approved' : 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    store.coinOrders.push(order);
+    if (store.coinOrders.length > 300) store.coinOrders.shift();
+
+    if (autoApprove) {
+      user.coins = (user.coins || 0) + pack.coins;
+    }
+    persistStore();
+
+    res.json({
+      ok: true,
+      order,
+      user: getPublicUser(user),
+      message: autoApprove
+        ? `🪙 +${pack.coins} coins turant credit ho gaye!`
+        : `Order ${order.id} submit ho gaya! Admin approval ke baad coins add honge.`,
+    });
+  });
+
+  router.get('/gifts', (_req, res) => {
+    res.json({ gifts: store.gifts });
+  });
+
+  // Owner-Only Admin Login & Control Panel APIs
+  router.post('/admin/login', (req, res) => {
+    const { username, password } = req.body || {};
+    const validUser = String(username || '').trim().toLowerCase() === OWNER_USERNAME.toLowerCase();
+    const validPass = verifyAdminPassword(password);
+    if (!validUser || !validPass) {
+      return res.status(401).json({ error: 'Galat Admin Username ya Password!' });
+    }
+    const token = createSessionToken({ admin: OWNER_USERNAME, role: 'owner' });
+    res.json({ ok: true, token, admin: { username: OWNER_USERNAME } });
+  });
+
+  router.get('/admin/overview', requireOwnerAdmin, (_req, res) => {
+    const allUsers = Object.values(store.users).map(getPublicUser);
+    const onlineCount = allUsers.filter((u) => u.isOnline).length;
+    const totalCoins = allUsers.reduce((acc, u) => acc + (u.coins || 0), 0);
+    const totalDiamonds = allUsers.reduce((acc, u) => acc + (u.diamonds || 0), 0);
+    res.json({
+      stats: {
+        totalUsers: allUsers.length,
+        onlineUsers: onlineCount,
+        activeRooms: rooms.size,
+        totalGiftsSent: store.giftHistory.length,
+        totalCoins,
+        totalDiamonds,
+        pendingOrders: store.coinOrders.filter((o) => o.status === 'pending').length,
+      },
+      settings: getPublicSettings(),
+      gifts: store.gifts,
+      coinPacks: store.coinPacks,
+      coinOrders: store.coinOrders.slice(-40).reverse(),
+      users: allUsers,
+      rooms: Array.from(rooms.values()).map(serializeRoomSummary),
+      giftHistory: store.giftHistory.slice(-50).reverse(),
+    });
+  });
+
+  router.post('/admin/orders/:orderId/approve', requireOwnerAdmin, (req, res) => {
+    const order = store.coinOrders.find((o) => o.id === req.params.orderId);
+    if (!order || order.status !== 'pending') {
+      return res.status(400).json({ error: 'Pending order nahi mila.' });
+    }
+    const user = store.users[order.uid];
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    order.status = 'approved';
+    user.coins = (user.coins || 0) + order.coins;
+    persistStore();
+    const pub = getPublicUser(user);
+    if (onlineUids.has(user.uid)) {
+      for (const sid of onlineUids.get(user.uid)) {
+        io.to(sid).emit('user:updated', pub);
+        io.to(sid).emit('error:toast', `✅ Coin purchase approved! +${order.coins} 🪙 credited!`);
+      }
+    }
+    res.json({ ok: true, order, user: pub });
+  });
+
+  router.post('/admin/orders/:orderId/reject', requireOwnerAdmin, (req, res) => {
+    const order = store.coinOrders.find((o) => o.id === req.params.orderId);
+    if (!order || order.status !== 'pending') {
+      return res.status(400).json({ error: 'Pending order nahi mila.' });
+    }
+    order.status = 'rejected';
+    persistStore();
+    res.json({ ok: true, order });
+  });
+
+  router.post('/admin/settings', requireOwnerAdmin, (req, res) => {
+    const updates = req.body || {};
+    const allowed = [
+      'appName',
+      'signupBonusCoins',
+      'dailyRewardCoins',
+      'gameWinRewardCoins',
+      'hostDiamondSharePercent',
+      'allowGuestRooms',
+      'maintenanceMode',
+      'instantDemoTopup',
+      'upiId',
+      'stunUrl',
+      'turnUrl',
+      'turnUsername',
+      'turnCredential',
+    ];
+    for (const key of allowed) {
+      if (updates[key] !== undefined) {
+        store.settings[key] = updates[key];
+      }
+    }
+    persistStore();
+    io.emit('settings:updated', getPublicSettings());
+    res.json({ ok: true, settings: getPublicSettings() });
+  });
+
+  router.post('/admin/gifts', requireOwnerAdmin, (req, res) => {
+    const { id, name, icon, cost, diamonds, tier } = req.body || {};
+    if (!name || !cost) return res.status(400).json({ error: 'Gift name and cost required' });
+    const validTier = ['normal', 'mid', 'luxury'].includes(tier) ? tier : Number(cost) >= 5000 ? 'luxury' : Number(cost) >= 250 ? 'mid' : 'normal';
+    const existing = store.gifts.find((g) => g.id === id);
+    if (existing) {
+      existing.name = String(name).slice(0, 24);
+      existing.icon = String(icon || existing.icon).slice(0, 8);
+      existing.cost = Number(cost);
+      existing.diamonds = Number(diamonds ?? Math.round(Number(cost) * 0.8));
+      existing.tier = validTier;
+    } else {
+      store.gifts.push({
+        id: id || `gift-${Date.now()}`,
+        name: String(name).slice(0, 24),
+        icon: String(icon || '🎁').slice(0, 8),
+        cost: Number(cost),
+        diamonds: Number(diamonds ?? Math.round(Number(cost) * 0.8)),
+        tier: validTier,
+      });
+    }
+    persistStore();
+    io.emit('gifts:updated', store.gifts);
+    res.json({ ok: true, gifts: store.gifts });
+  });
+
+  router.delete('/admin/gifts/:id', requireOwnerAdmin, (req, res) => {
+    store.gifts = store.gifts.filter((g) => g.id !== req.params.id);
+    persistStore();
+    io.emit('gifts:updated', store.gifts);
+    res.json({ ok: true, gifts: store.gifts });
+  });
+
+  router.post('/admin/users', requireOwnerAdmin, (req, res) => {
+    const { name, username, password, avatar = '🎮', coins } = req.body || {};
+    const cleanUsername = username ? String(username).trim().toLowerCase().slice(0, 24) : null;
+    if (cleanUsername) {
+      if (cleanUsername.length < 3) {
+        return res.status(400).json({ error: 'Username kam se kam 3 characters ka hona chahiye.' });
+      }
+      const taken = Object.values(store.users).some((u) => u.username === cleanUsername);
+      if (taken) return res.status(409).json({ error: 'Ye username pehle se maujood hai.' });
+    }
+    const user = createUser({
+      name: name || cleanUsername || undefined,
+      username: cleanUsername,
+      passwordHash: password ? hashPassword(password) : null,
+      avatar: String(avatar || '🎮').slice(0, 8),
+    });
+    if (coins !== undefined && Number(coins) >= 0) {
+      user.coins = Number(coins);
+      persistStore();
+    }
+    res.json({ ok: true, user: getPublicUser(user) });
+  });
+
+  router.post('/admin/users/:uid/coins', requireOwnerAdmin, (req, res) => {
+    const user = store.users[req.params.uid];
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const delta = Number(req.body?.delta || 0);
+    user.coins = Math.max(0, (user.coins || 0) + delta);
+    persistStore();
+    const pub = getPublicUser(user);
+    if (onlineUids.has(user.uid)) {
+      for (const sid of onlineUids.get(user.uid)) {
+        io.to(sid).emit('user:updated', pub);
+        if (delta > 0) io.to(sid).emit('error:toast', `🪙 Admin ne aapko +${delta} coins bheje!`);
+      }
+    }
+    res.json({ ok: true, user: pub });
+  });
+
+  router.post('/admin/users/:uid/send-gift', requireOwnerAdmin, (req, res) => {
+    const receiver = store.users[req.params.uid];
+    const { giftId, qty = 1 } = req.body || {};
+    const gift = store.gifts.find((g) => g.id === giftId);
+    if (!receiver || !gift) {
+      return res.status(400).json({ error: 'Valid player UID aur gift zaroori hai.' });
+    }
+    const cleanQty = Math.max(1, Math.min(99, Number(qty) || 1));
+    const totalCost = gift.cost * cleanQty;
+    const sharePct = Number(store.settings.hostDiamondSharePercent || 80) / 100;
+    const receiverDiamonds = Math.max(1, Math.round(totalCost * sharePct));
+
+    receiver.diamonds = (receiver.diamonds || 0) + receiverDiamonds;
+    receiver.charm = (receiver.charm || 0) + totalCost;
+
+    store.giftHistory.push({
+      id: `gh-${Date.now()}`,
+      roomId: 'ADMIN',
+      fromUid: 'ADMIN',
+      fromName: '👑 Official Admin',
+      toUid: receiver.uid,
+      toName: receiver.name,
+      giftId: gift.id,
+      giftName: gift.name,
+      giftIcon: gift.icon,
+      tier: gift.tier || 'normal',
+      qty: cleanQty,
+      cost: totalCost,
+      diamondsEarned: receiverDiamonds,
+      ts: Date.now(),
+    });
+    if (store.giftHistory.length > 300) store.giftHistory.shift();
+    persistStore();
+
+    const pub = getPublicUser(receiver);
+    if (onlineUids.has(receiver.uid)) {
+      for (const sid of onlineUids.get(receiver.uid)) {
+        io.to(sid).emit('user:updated', pub);
+        io.to(sid).emit('gift:effect', {
+          fromName: '👑 Official Admin',
+          fromAvatar: '👑',
+          toName: receiver.name,
+          toAvatar: receiver.avatar,
+          gift,
+          qty: cleanQty,
+          totalCost,
+        });
+      }
+    }
+
+    // Also broadcast if receiver is currently inside any active room
+    for (const room of rooms.values()) {
+      if (room.players.has(receiver.uid)) {
+        io.to(room.roomId).emit('gift:effect', {
+          fromName: '👑 Official Admin',
+          fromAvatar: '👑',
+          toName: receiver.name,
+          toAvatar: receiver.avatar,
+          gift,
+          qty: cleanQty,
+          totalCost,
+        });
+      }
+    }
+
+    res.json({ ok: true, user: pub, totalCost, diamondsEarned: receiverDiamonds });
+  });
+
+  router.post('/admin/users/:uid/points', requireOwnerAdmin, (req, res) => {
+    const user = store.users[req.params.uid];
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const delta = Number(req.body?.delta || 0);
+    user.points = Math.max(0, (user.points || 0) + delta);
+    persistStore();
+    const pub = getPublicUser(user);
+    if (onlineUids.has(user.uid)) {
+      for (const sid of onlineUids.get(user.uid)) {
+        io.to(sid).emit('user:updated', pub);
+      }
+    }
+    res.json({ ok: true, user: pub });
+  });
+
+  return router;
+}

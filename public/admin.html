@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anyone Play — Owner Admin Portal</title>
+  <style>
+    :root {
+      --bg: #090710;
+      --surface: #151226;
+      --surface-2: #1f1a38;
+      --border: rgba(255,255,255,0.09);
+      --text: #f5f3ff;
+      --muted: #a59ec9;
+      --primary: #7c3aed;
+      --green: #10b981;
+      --red: #ef4444;
+      --gold: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; }
+    .hidden { display: none !important; }
+    .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .login-card { width: 100%; max-width: 390px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+    .topbar { background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .container { max-width: 1180px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 18px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; }
+    .kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); }
+    .kpi-val { font-size: 1.5rem; font-weight: 800; margin-top: 4px; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    input, select { background: var(--surface-2); border: 1px solid var(--border); color: var(--text); padding: 9px 12px; border-radius: 10px; font-size: 0.88rem; width: 100%; outline: none; }
+    label { font-size: 0.75rem; color: var(--muted); display: block; margin-bottom: 4px; }
+    .btn { border: none; border-radius: 10px; padding: 9px 14px; font-weight: 600; cursor: pointer; color: white; background: var(--surface-2); border: 1px solid var(--border); }
+    .btn.primary { background: linear-gradient(135deg, #7c3aed, #6366f1); border: none; }
+    .btn.danger { background: var(--red); border: none; }
+    .btn.tiny { padding: 5px 9px; font-size: 0.76rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; }
+    .badge.online { background: rgba(16,185,129,0.2); color: #34d399; }
+    .badge.offline { background: rgba(255,255,255,0.08); color: var(--muted); }
+    .muted { color: var(--muted); font-size: 0.82rem; }
+    .toast { position: fixed; bottom: 20px; right: 20px; background: #1f2937; border: 1px solid var(--primary); padding: 10px 16px; border-radius: 12px; z-index: 99; }
+  </style>
+</head>
+<body>
+  <!-- OWNER LOGIN SCREEN -->
+  <section id="admin-login-view" class="login-wrap">
+    <form id="admin-login-form" class="login-card">
+      <h2>👑 Anyone Play — Owner Admin</h2>
+      <p class="muted">Sirf Owner/Admin hi is portal me login kar sakte hain.</p>
+      <div>
+        <label>Admin Username</label>
+        <input id="login-username" type="text" value="admin" required />
+      </div>
+      <div>
+        <label>Admin Password / Owner Key</label>
+        <input id="login-password" type="password" placeholder="Enter Owner Key..." required />
+      </div>
+      <button type="submit" class="btn primary">Login to Admin Portal</button>
+      <a href="/" class="muted" style="text-align:center;text-decoration:none;">← Back to Game</a>
+    </form>
+  </section>
+
+  <!-- OWNER DASHBOARD -->
+  <section id="admin-dashboard-view" class="hidden">
+    <header class="topbar">
+      <div>
+        <h2>👑 Anyone Play — Owner Command Center</h2>
+        <span class="muted">Live Players, IDs, Coins, Gifts &amp; Platform Controls</span>
+      </div>
+      <div class="row">
+        <a href="/" class="btn tiny" style="text-decoration:none;">Open Game</a>
+        <button id="btn-refresh-admin" class="btn tiny primary">Refresh</button>
+        <button id="btn-logout-admin" class="btn tiny danger">Logout</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- KPI STATS -->
+      <section class="kpi-grid">
+        <div class="kpi-card"><div class="kpi-label">Total IDs Created</div><div class="kpi-val" id="kpi-users">0</div></div>
+        <div class="kpi-card"><div class="kpi-label">Players Online Now</div><div class="kpi-val" id="kpi-online" style="color:#34d399;">0</div></div>
+        <div class="kpi-card"><div class="kpi-label">Active Rooms</div><div class="kpi-val" id="kpi-rooms">0</div></div>
+        <div class="kpi-card"><div class="kpi-label">Total Gifts Sent</div><div class="kpi-val" id="kpi-gifts">0</div></div>
+        <div class="kpi-card"><div class="kpi-label">Coins in Economy</div><div class="kpi-val" id="kpi-coins" style="color:#fbbf24;">0</div></div>
+        <div class="kpi-card"><div class="kpi-label">Diamonds Earned</div><div class="kpi-val" id="kpi-diamonds" style="color:#60a5fa;">0</div></div>
+      </section>
+
+      <!-- ADMIN DIRECT ACTIONS: CREATE PLAYER ID + SEND COINS / OFFICIAL GIFT -->
+      <section class="grid-2">
+        <div class="panel">
+          <h3>➕ Create New Player ID</h3>
+          <div class="grid-2">
+            <div><label>Display Name</label><input id="new-player-name" type="text" placeholder="e.g. Tyson Pro" /></div>
+            <div><label>Username (for Login)</label><input id="new-player-username" type="text" placeholder="optional min 3 chars" /></div>
+            <div><label>Password</label><input id="new-player-password" type="password" placeholder="optional min 4 chars" /></div>
+            <div><label>Starting Coins 🪙</label><input id="new-player-coins" type="number" min="0" value="1000" /></div>
+          </div>
+          <div class="row">
+            <select id="new-player-avatar" style="max-width:120px;">
+              <option value="🎮">🎮</option>
+              <option value="👑">👑</option>
+              <option value="🦊">🦊</option>
+              <option value="🚀">🚀</option>
+              <option value="🔥">🔥</option>
+              <option value="💎">💎</option>
+            </select>
+            <button id="btn-create-player" class="btn primary">Create Player ID</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3>🎁 Send Official Coins / Gift to Player</h3>
+          <div>
+            <label>Select Target Player</label>
+            <select id="admin-target-uid"></select>
+          </div>
+          <div class="row">
+            <input id="admin-custom-coins" type="number" placeholder="Custom Coins (e.g. 2500)" style="flex:1;" />
+            <button id="btn-send-custom-coins" class="btn primary">Send Coins 🪙</button>
+          </div>
+          <div class="row">
+            <select id="admin-send-gift-id" style="flex:2;"></select>
+            <input id="admin-send-gift-qty" type="number" min="1" max="99" value="1" style="max-width:80px;" />
+            <button id="btn-admin-send-gift" class="btn primary">Send Gift 🎁</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- USERS & WALLET CONTROL -->
+      <section class="panel">
+        <div class="row" style="justify-content:space-between;">
+          <h3>👥 Player IDs, Status &amp; Coin / Point Distribution</h3>
+          <input id="admin-user-search" type="search" placeholder="Search UID or Name..." style="max-width:260px;" />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>UID</th>
+                <th>Player</th>
+                <th>Level</th>
+                <th>Status</th>
+                <th>Coins 🪙</th>
+                <th>Diamonds 💎</th>
+                <th>Charm ✨</th>
+                <th>Points ⭐</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="admin-users-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- COIN PURCHASE ORDERS -->
+      <section class="panel">
+        <h3>💳 Coin Purchase Orders (Approve / Reject)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order ID</th>
+                <th>Player</th>
+                <th>Pack</th>
+                <th>Price ₹</th>
+                <th>Payment Ref</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="admin-orders-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- LIVE GIFT LEDGER -->
+      <section class="panel">
+        <h3>🎁 Live Gift Activity Log</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Gift</th>
+                <th>Qty</th>
+                <th>Coins</th>
+                <th>Room ID</th>
+              </tr>
+            </thead>
+            <tbody id="admin-gifts-log-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- GIFT CATALOG MANAGER -->
+      <section class="panel">
+        <h3>✈️ WePlay Gift Catalog Manager</h3>
+        <div class="grid-2">
+          <div><label>Emoji Icon</label><input id="gift-icon" type="text" value="✈️" /></div>
+          <div><label>Gift Name</label><input id="gift-name" type="text" placeholder="e.g. Private Plane" /></div>
+          <div><label>Cost (Coins)</label><input id="gift-cost" type="number" min="1" placeholder="5000" /></div>
+          <div>
+            <label>Tier (Animation)</label>
+            <select id="gift-tier">
+              <option value="normal">Normal (Flowers / Small)</option>
+              <option value="mid">Mid (Banner / Car)</option>
+              <option value="luxury">Luxury (Full-Screen Plane / Castle)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row"><button id="btn-add-gift" class="btn primary">Add / Save Gift</button></div>
+        <div id="admin-gift-catalog" class="grid-2"></div>
+      </section>
+
+      <!-- PLATFORM & VOICE SETTINGS -->
+      <section class="panel">
+        <h3>⚙️ Economy &amp; Voice STUN/TURN Settings</h3>
+        <div class="grid-2">
+          <div><label>Signup Bonus Coins</label><input id="set-signup" type="number" min="0" /></div>
+          <div><label>Daily Reward Coins</label><input id="set-daily" type="number" min="0" /></div>
+          <div><label>Game Win Reward Coins</label><input id="set-win" type="number" min="0" /></div>
+          <div><label>Host Diamond Share (%)</label><input id="set-share" type="number" min="1" max="100" /></div>
+          <div><label>STUN URL</label><input id="set-stun" type="text" /></div>
+          <div><label>TURN URL (Optional)</label><input id="set-turn" type="text" /></div>
+          <div><label>TURN Username</label><input id="set-turn-user" type="text" /></div>
+          <div><label>TURN Credential</label><input id="set-turn-pass" type="password" placeholder="leave blank to keep" /></div>
+          <div><label>Owner UPI ID (for Coin Store)</label><input id="set-upi" type="text" placeholder="owner@upi" /></div>
+          <div>
+            <label>Coin Store Mode</label>
+            <select id="set-instant-topup">
+              <option value="false">Admin Approval Required (Production)</option>
+              <option value="true">Instant Demo Topup (Testing)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row"><button id="btn-save-admin-settings" class="btn primary">Save Settings</button></div>
+      </section>
+    </main>
+  </section>
+
+  <div id="admin-toast" class="toast hidden"></div>
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>
