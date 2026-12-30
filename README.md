@@ -2,6 +2,9 @@
 
 Self-hosted voice-first social party game platform inspired by WePlay — built with full owner control over rooms, voice chat, mini-games, economy, gifts, and rewards.
 
+## Login Gate
+The game link opens a **login page first** — the game itself is accessible only after login. New players use **Create Account** (display name, unique username, password + confirm password, min 8 characters; passwords are scrypt-hashed) and get an `AP-xxxx` ID; existing players log in with username + password. Sessions persist across reloads; logout is in Profile. Game APIs and socket joins reject unauthenticated/guest access. Old guest IDs without a username/password can no longer enter — create an account instead. Email/OTP verification is a future option (needs an email service); account verification today is confirm-password + activation. Owner admin stays separate at `/admin`.
+
 ## Features Included in Base Build
 - **Live Voice Rooms & 8-Seat Stage:** Self-hosted WebRTC mesh audio + Socket.IO signaling + mic mute/unmute + speaking glow indicator.
 - **10 Playable Multiplayer Mini-Games:**

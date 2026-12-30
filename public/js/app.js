@@ -82,13 +82,81 @@ function escapeHtml(str) {
     .replaceAll("'", '&#39;');
 }
 
-// Init Session
+// Login gate: the game opens only for a registered, logged-in account.
+let gateMode = 'login';
+let gameStarted = false;
+
+function setGateMode(mode) {
+  gateMode = mode;
+  document.getElementById('gate-tab-login').classList.toggle('active', mode === 'login');
+  document.getElementById('gate-tab-register').classList.toggle('active', mode === 'register');
+  document.getElementById('gate-name-group').classList.toggle('hidden', mode !== 'register');
+  document.getElementById('gate-confirm-group').classList.toggle('hidden', mode !== 'register');
+  document.getElementById('gate-password').autocomplete = mode === 'register' ? 'new-password' : 'current-password';
+  document.getElementById('gate-submit').textContent =
+    mode === 'register' ? 'Account Banao aur Game Kholo' : 'Login karke Game Kholo';
+  document.getElementById('gate-note').textContent =
+    mode === 'register'
+      ? 'Username unique rakhein, password kam se kam 8 characters. Account bante hi aapki AP ID mil jayegi.'
+      : 'Account hai to login karein. Naye player ho to Create Account se apni ID banayein.';
+  document.getElementById('gate-error').classList.add('hidden');
+}
+
+function gateError(msg) {
+  const el = document.getElementById('gate-error');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+function bindGate() {
+  document.getElementById('gate-tab-login').onclick = () => setGateMode('login');
+  document.getElementById('gate-tab-register').onclick = () => setGateMode('register');
+  document.getElementById('gate-toggle-password').onclick = () => {
+    const input = document.getElementById('gate-password');
+    input.type = input.type === 'password' ? 'text' : 'password';
+  };
+  document.getElementById('gate-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const username = document.getElementById('gate-username').value.trim();
+    const password = document.getElementById('gate-password').value;
+    const confirmPassword = document.getElementById('gate-confirm').value;
+    const name = document.getElementById('gate-name').value.trim();
+    if (!username || !password) return gateError('Username aur password dono likhein.');
+    if (gateMode === 'register' && password.length < 8) return gateError('Password kam se kam 8 characters ka rakhein.');
+    if (gateMode === 'register' && password !== confirmPassword) return gateError('Password aur confirm password match nahi ho rahe.');
+    const btn = document.getElementById('gate-submit');
+    btn.disabled = true;
+    btn.textContent = 'Ruko, check ho raha hai…';
+    try {
+      const res = await api(gateMode === 'register' ? '/auth/register' : '/auth/login', {
+        method: 'POST',
+        body: gateMode === 'register' ? { username, password, confirmPassword, name } : { username, password },
+      });
+      await enterGame(res);
+      showToast(gateMode === 'register' ? `Account ban gaya! Aapki ID: ${res.user.uid}` : `Welcome back, ${res.user.name}!`);
+    } catch (err) {
+      gateError(err.message);
+    } finally {
+      btn.disabled = false;
+      setGateMode(gateMode);
+    }
+  };
+}
+
 async function init() {
-  const savedUid = localStorage.getItem('anyone_play_uid');
-  const { user, settings, token } = await api('/auth/session', {
-    method: 'POST',
-    body: { uid: savedUid || undefined },
-  });
+  bindGate();
+  if (!state.token) return; // login gate stays up
+  try {
+    const res = await api('/auth/session', { method: 'POST', body: {} });
+    await enterGame(res);
+  } catch {
+    state.token = '';
+    localStorage.removeItem('anyone_play_token');
+    localStorage.removeItem('anyone_play_uid');
+  }
+}
+
+async function enterGame({ user, settings, token }) {
   state.user = user;
   state.settings = settings;
   if (token) {
@@ -96,6 +164,10 @@ async function init() {
     localStorage.setItem('anyone_play_token', token);
   }
   localStorage.setItem('anyone_play_uid', user.uid);
+  document.getElementById('login-gate').classList.add('hidden');
+  document.getElementById('app-shell').classList.remove('hidden');
+  if (gameStarted) { syncHeader(); return; }
+  gameStarted = true;
 
   const [giftRes, rtcRes] = await Promise.all([api('/gifts'), api('/rtc/config')]);
   state.gifts = giftRes.gifts;
@@ -130,6 +202,8 @@ function syncHeader() {
   document.getElementById('profile-avatar-preview').textContent = state.user.avatar;
   document.getElementById('profile-name-preview').textContent = state.user.name;
   document.getElementById('profile-uid-preview').textContent = `${state.user.uid} • Lv.${lvl}`;
+  const authText = document.getElementById('auth-status-text');
+  if (authText) authText.textContent = `Logged in as @${state.user.username || ''} (${state.user.uid})`;
   document.getElementById('profile-stats-preview').textContent = `🏅 Lv.${lvl} • ✨ Charm: ${state.user.charm || 0} • ⭐ Points: ${state.user.points || 0}`;
 
   const floor = state.user.currentLevelFloor || 0;
@@ -1055,8 +1129,11 @@ function bindEvents() {
     document.getElementById('auth-nickname-group').classList.toggle('hidden', mode !== 'register');
     document.getElementById('modal-auth').classList.remove('hidden');
   };
-  document.getElementById('btn-open-login').onclick = () => openAuthModal('login');
-  document.getElementById('btn-open-register').onclick = () => openAuthModal('register');
+  document.getElementById('btn-logout').onclick = () => {
+    localStorage.removeItem('anyone_play_token');
+    localStorage.removeItem('anyone_play_uid');
+    window.location.reload();
+  };
   document.getElementById('btn-cancel-auth').onclick = () =>
     document.getElementById('modal-auth').classList.add('hidden');
   document.getElementById('btn-close-seat-action').onclick = () =>

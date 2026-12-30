@@ -137,7 +137,10 @@ function removePlayerFromRoom(room, uid) {
 
 function isAuthedAs(socket, uid, token) {
   const decoded = verifySessionToken(token);
-  return Boolean(decoded && decoded.uid === uid);
+  const user = uid && store.users[uid];
+  // Only registered accounts (username + password) may play; old guest IDs
+  // without an account can no longer join.
+  return Boolean(decoded && decoded.uid === uid && user && user.username && user.passwordHash);
 }
 
 io.on('connection', (socket) => {

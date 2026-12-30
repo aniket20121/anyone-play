@@ -73,7 +73,7 @@ flowchart TD
 ### Key REST Endpoints (`/api/...`)
 - `GET /api/health` — Server status, active rooms, total users
 - `GET /api/rtc/config` — Returns `iceServers` (Google + Cloudflare STUN + optional TURN)
-- `POST /api/auth/session` — Guest/UID session + token
+- `POST /api/auth/session` — Resume a registered account session only (login gate; no guest IDs are created)
 - `POST /api/auth/register` & `POST /api/auth/login` — Password-based accounts (`scryptSync`)
 - `GET /api/rooms?q=&mode=&language=` — Room ID / title / tag search + filters
 - `POST /api/rooms` & `POST /api/matchmaking/quick` — Create room or Quick Match
@@ -107,7 +107,7 @@ flowchart TD
 - [x] **Node Native `node:sqlite` (`data/anyone-play.db`, WAL mode):** Crash-safe database persistence with zero external dependencies
 - [x] **PWA Installable App (`manifest.json`, `sw.js`, `icon.svg`):** Installable on Android/iOS Home Screen
 - [x] Room ID search, UID search, Quick Matchmaking, Friends, Moments feed
-- [x] Player Login / Signup Modal (`#modal-auth`) for cross-device UID & coin recovery
+- [x] Login gate page (Login + Create Account tabs) — game, APIs and sockets require a registered account; logout in Profile
 - [x] Host Seat Moderation Action Sheet (`#modal-seat-action`: Mute, Kick, Lock/Unlock Seat, Send Gift)
 - [x] **7-Day Progressive Daily Login Streak:** `25, 50, 75, 100, 125, 150, 175` coins with visual streak calendar
 - [x] **Coin Buying Store & Admin Approval:** Coin packs (`500`–`12000` coins, ₹49–₹899), UPI reference order submission, Admin Approve/Reject + Instant Demo toggle

@@ -48,9 +48,13 @@ function requireOwnerAdmin(req, res, next) {
 }
 
 // Mutating player endpoints must prove the caller owns the uid they act as.
+function isAccountUser(user) {
+  return Boolean(user && user.username && user.passwordHash);
+}
+
 function requireUser(req, res, uid) {
   const decoded = verifySessionToken(bearerToken(req));
-  if (!decoded || decoded.uid !== uid) {
+  if (!decoded || decoded.uid !== uid || !isAccountUser(store.users[uid])) {
     res.status(401).json({ error: 'Session expired hai — app refresh karke dobara try karein.' });
     return false;
   }
@@ -99,18 +103,17 @@ export function createApiRouter(io) {
   });
 
   // Session / Profile / Auth
+  // Login gate: this only resumes a registered account session (and saves
+  // profile edits). It never creates a guest ID — new players must use
+  // /auth/register, existing players /auth/login.
   router.post('/auth/session', authRateLimit, (req, res) => {
     const { uid, name, avatar, color, bio } = req.body || {};
-    let user = uid && store.users[uid] ? store.users[uid] : null;
-    if (user) {
-      // Resuming an existing account requires that account's own token;
-      // otherwise anyone could impersonate any uid (including the owner).
-      const decoded = verifySessionToken(bearerToken(req));
-      if (!decoded || decoded.uid !== user.uid) user = null;
+    const decoded = verifySessionToken(bearerToken(req));
+    const user = decoded && store.users[decoded.uid] ? store.users[decoded.uid] : null;
+    if (!user || !isAccountUser(user) || (uid && uid !== user.uid)) {
+      return res.status(401).json({ error: 'Login zaroori hai — pehle login ya account create karein.' });
     }
-    if (!user) {
-      user = createUser({ name, avatar, color });
-    } else {
+    {
       if (name) user.name = String(name).trim().slice(0, 24);
       if (avatar) user.avatar = String(avatar).slice(0, 8);
       if (color) user.color = String(color).slice(0, 20);
@@ -122,10 +125,16 @@ export function createApiRouter(io) {
   });
 
   router.post('/auth/register', authRateLimit, (req, res) => {
-    const { username, password, name, avatar } = req.body || {};
+    const { username, password, confirmPassword, name, avatar } = req.body || {};
     const cleanUser = String(username || '').trim().toLowerCase();
-    if (cleanUser.length < 3 || String(password || '').length < 4) {
-      return res.status(400).json({ error: 'Username (min 3) aur password (min 4) zaroori hain.' });
+    if (!/^[a-z0-9_.]{3,24}$/.test(cleanUser)) {
+      return res.status(400).json({ error: 'Username 3-24 characters ka ho — sirf letters, numbers, dot ya underscore.' });
+    }
+    if (String(password || '').length < 8) {
+      return res.status(400).json({ error: 'Password kam se kam 8 characters ka rakhein.' });
+    }
+    if (confirmPassword !== undefined && String(confirmPassword) !== String(password)) {
+      return res.status(400).json({ error: 'Password aur confirm password match nahi ho rahe.' });
     }
     const taken = Object.values(store.users).some((u) => u.username === cleanUser);
     if (taken) {
@@ -145,11 +154,23 @@ export function createApiRouter(io) {
     const { username, password } = req.body || {};
     const cleanUser = String(username || '').trim().toLowerCase();
     const user = Object.values(store.users).find((u) => u.username === cleanUser);
-    if (!user || !verifyPassword(password, user.passwordHash)) {
+    if (!isAccountUser(user) || !verifyPassword(password, user.passwordHash)) {
       return res.status(401).json({ error: 'Galat username ya password.' });
     }
     const token = createSessionToken({ uid: user.uid, role: 'player' });
     res.json({ user: getPublicUser(user), settings: getPublicSettings(), token });
+  });
+
+  // Everything below is game data — registered, logged-in players only.
+  // Admin routes keep their separate owner check.
+  router.use((req, res, next) => {
+    if (req.path.startsWith('/admin')) return next();
+    const decoded = verifySessionToken(bearerToken(req));
+    const user = decoded && store.users[decoded.uid];
+    if (!isAccountUser(user)) {
+      return res.status(401).json({ error: 'Login zaroori hai — pehle login ya account create karein.' });
+    }
+    next();
   });
 
   router.get('/users/:uid', (req, res) => {

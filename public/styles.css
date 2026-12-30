@@ -672,3 +672,19 @@ input:focus, select:focus {
   font-size: 0.85rem;
   z-index: 60;
 }
+
+/* Login gate */
+.login-gate{min-height:100vh;width:100%;max-width:480px;display:flex;align-items:center;justify-content:center;padding:20px 16px;background:var(--bg-grad)}
+.login-card{width:100%;background:var(--surface);border:1px solid var(--border);border-radius:24px;padding:26px 20px;backdrop-filter:blur(18px);box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.login-brand{text-align:center;margin-bottom:18px}
+.login-brand h1{font-size:1.7rem;margin:6px 0 2px}
+.login-tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
+.login-tab{padding:11px;border-radius:14px;border:1px solid var(--border);background:transparent;color:var(--muted);font-weight:800;cursor:pointer;font-size:.95rem}
+.login-tab.active{background:var(--primary);color:#fff;border-color:var(--primary)}
+#gate-form{display:flex;flex-direction:column;gap:12px}
+#gate-form input{width:100%;padding:12px;border-radius:12px;border:1px solid var(--border);background:rgba(0,0,0,.25);color:var(--text);font-size:1rem}
+.password-row{display:flex;gap:8px}.password-row input{flex:1}
+.gate-error{color:#fda4af;font-size:.88rem;font-weight:700}
+.gate-note{text-align:center;margin-top:14px;font-size:.85rem}
+#gate-submit{padding:13px;font-size:1rem}
+#gate-submit:disabled{opacity:.6}

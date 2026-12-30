@@ -13,7 +13,44 @@
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
-  <div class="app-shell">
+  <!-- LOGIN GATE: game opens only after login / account creation -->
+  <div id="login-gate" class="login-gate">
+    <div class="login-card">
+      <div class="login-brand"><span class="brand-logo">🌸</span>
+        <h1>Anyone Play</h1>
+        <p class="muted">Voice Party &amp; 10 Mini-Games</p>
+      </div>
+      <div class="login-tabs" role="tablist">
+        <button id="gate-tab-login" class="login-tab active" type="button">Login</button>
+        <button id="gate-tab-register" class="login-tab" type="button">Create Account</button>
+      </div>
+      <form id="gate-form" novalidate>
+        <div class="form-group hidden" id="gate-name-group">
+          <label for="gate-name">Display Name</label>
+          <input id="gate-name" type="text" placeholder="Your gamer name" maxlength="24" autocomplete="name" />
+        </div>
+        <div class="form-group">
+          <label for="gate-username">Username</label>
+          <input id="gate-username" type="text" placeholder="e.g. aniket_20" maxlength="24" autocomplete="username" required />
+        </div>
+        <div class="form-group">
+          <label for="gate-password">Password</label>
+          <div class="password-row">
+            <input id="gate-password" type="password" placeholder="Min 8 characters" autocomplete="current-password" required />
+            <button id="gate-toggle-password" class="btn tiny secondary" type="button" aria-label="Show password">👁️</button>
+          </div>
+        </div>
+        <div class="form-group hidden" id="gate-confirm-group">
+          <label for="gate-confirm">Confirm Password</label>
+          <input id="gate-confirm" type="password" placeholder="Password dobara likhein" autocomplete="new-password" />
+        </div>
+        <p id="gate-error" class="gate-error hidden" role="alert"></p>
+        <button id="gate-submit" class="btn primary full-width" type="submit">Login karke Game Kholo</button>
+      </form>
+      <p class="muted gate-note" id="gate-note">Account hai to login karein. Naye player ho to Create Account se apni ID banayein.</p>
+    </div>
+  </div>
+  <div class="app-shell hidden" id="app-shell">
     <div id="global-marquee" class="global-marquee hidden"></div>
     <!-- Top App Header -->
     <header class="topbar">
@@ -238,11 +275,10 @@
         </div>
 
         <div class="card">
-          <h3>🔐 Account Sync &amp; Recovery</h3>
-          <p class="muted" id="auth-status-text">Guest mode active — apna username/password set karke kisi bhi device par coins &amp; UID recover karein.</p>
+          <h3>🔐 Mera Account</h3>
+          <p class="muted" id="auth-status-text">Logged in</p>
           <div class="btn-row" style="margin-top:8px;">
-            <button id="btn-open-login" class="btn secondary">Login</button>
-            <button id="btn-open-register" class="btn primary">Register Account</button>
+            <button id="btn-logout" class="btn secondary">Logout</button>
           </div>
         </div>
       </section>
