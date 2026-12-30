@@ -1,3 +1,7 @@
+// Strokes survive board re-renders (chat/speaking updates re-render the room).
+let drawStrokes = [];
+let drawRoundKey = '';
+
 export function renderGameBoard({
   container,
   room,
@@ -7,6 +11,13 @@ export function renderGameBoard({
   onClearCanvasRef,
 }) {
   const game = room.game;
+  const savedInputs = {};
+  container.querySelectorAll('input[id]').forEach((el) => { savedInputs[el.id] = el.value; });
+  const restoreInputs = () => {
+    container.querySelectorAll('input[id]').forEach((el) => {
+      if (savedInputs[el.id]) el.value = savedInputs[el.id];
+    });
+  };
   const participantMap = Object.fromEntries(room.participants.map((p) => [p.uid, p]));
   const nameOf = (uid) => participantMap[uid]?.name || uid;
 
@@ -25,7 +36,7 @@ export function renderGameBoard({
   if (game.status === 'ended' && game.winner) {
     container.innerHTML = `
       <div class="secret-pill">
-        <strong>🏆 ${game.winner}</strong>
+        <strong>🏆 ${escapeHtml(game.winner)}</strong>
         <div class="muted" style="margin-top:4px;">Host "Start Game" dabakar naya round shuru kar sakte hain.</div>
       </div>
     `;
@@ -48,11 +59,11 @@ export function renderGameBoard({
     const isAlive = spy.aliveUids.includes(currentUser.uid);
     const hasClue = Boolean(spy.clues[currentUser.uid]);
     const secretHtml = secretState?.word
-      ? `<div class="secret-pill">🔐 Aapka Secret Word: <strong>${secretState.word}</strong></div>`
+      ? `<div class="secret-pill">🔐 Aapka Secret Word: <strong>${escapeHtml(secretState.word)}</strong></div>`
       : '';
 
     const cluesHtml = Object.entries(spy.clues)
-      .map(([uid, clue]) => `<div class="muted">• <strong>${nameOf(uid)}:</strong> ${escapeHtml(clue)}</div>`)
+      .map(([uid, clue]) => `<div class="muted">• <strong>${escapeHtml(nameOf(uid))}:</strong> ${escapeHtml(clue)}</div>`)
       .join('');
 
     let actionHtml = '';
@@ -85,6 +96,7 @@ export function renderGameBoard({
     container.querySelectorAll('[data-spy-vote]').forEach((btn) => {
       btn.onclick = () => socket.emit('game:spy:vote', { targetUid: btn.dataset.spyVote });
     });
+    restoreInputs();
     return;
   }
 
@@ -92,7 +104,7 @@ export function renderGameBoard({
   if (game.mode === 'draw' && game.draw) {
     const isDrawer = game.draw.drawerUid === currentUser.uid;
     const header = isDrawer
-      ? `<div class="secret-pill">🎨 Aapko Draw Karna Hai: <strong>${secretState?.word || '...'}</strong></div>`
+      ? `<div class="secret-pill">🎨 Aapko Draw Karna Hai: <strong>${escapeHtml(secretState?.word || '...')}</strong></div>`
       : `<div class="secret-pill">🎨 <strong>${escapeHtml(nameOf(game.draw.drawerUid))}</strong> draw kar rahe hain (${game.draw.wordLength} letters) — Chat me guess likho!</div>`;
 
     const palette = isDrawer
@@ -118,7 +130,22 @@ export function renderGameBoard({
     let strokeColor = '#111827';
     let strokeWidth = 4;
 
-    onClearCanvasRef.current = () => ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const roundKey = `${room.roomId}:${game.round}:${game.draw.drawerUid}`;
+    if (drawRoundKey !== roundKey) { drawRoundKey = roundKey; drawStrokes = []; }
+    for (const st of drawStrokes) {
+      ctx.strokeStyle = st.color;
+      ctx.lineWidth = st.width;
+      ctx.beginPath();
+      ctx.moveTo(st.x1, st.y1);
+      ctx.lineTo(st.x2, st.y2);
+      ctx.stroke();
+    }
+
+    onClearCanvasRef.current = () => {
+      drawStrokes = [];
+      const c = container.querySelector('#draw-canvas');
+      if (c) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+    };
 
     if (isDrawer) {
       container.querySelectorAll('[data-draw-color]').forEach((dot) => {
@@ -154,14 +181,16 @@ export function renderGameBoard({
         ctx.moveTo(lastX, lastY);
         ctx.lineTo(pos.x, pos.y);
         ctx.stroke();
-        socket.emit('draw:stroke', {
+        const stroke = {
           x1: lastX,
           y1: lastY,
           x2: pos.x,
           y2: pos.y,
           color: strokeColor,
           width: strokeWidth,
-        });
+        };
+        drawStrokes.push(stroke);
+        socket.emit('draw:stroke', stroke);
         lastX = pos.x;
         lastY = pos.y;
       };
@@ -220,7 +249,7 @@ export function renderGameBoard({
           .map((z) => {
             const occupants = ww.aliveUids
               .filter((uid) => ww.playerLocations?.[uid] === z)
-              .map((uid) => participantMap[uid]?.avatar || '🧑')
+              .map((uid) => escapeHtml(participantMap[uid]?.avatar || '🧑'))
               .join(' ');
             return `<button type="button" class="ship-zone ${z === myZone ? 'active' : ''}" data-ww-zone="${z}">
               <span class="zone-name">${z}</span>
@@ -321,7 +350,7 @@ export function renderGameBoard({
       .join(' ');
 
     container.innerHTML = `
-      <div class="secret-pill">🔤 Current Word: <strong>${escapeHtml(wc.currentWord)}</strong> • Next Letter: <strong>"${wc.requiredLetter}"</strong></div>
+      <div class="secret-pill">🔤 Current Word: <strong>${escapeHtml(wc.currentWord)}</strong> • Next Letter: <strong>"${escapeHtml(wc.requiredLetter)}"</strong></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${scoresHtml}</div>
       ${isMyTurn
         ? `<div class="search-row">
@@ -337,6 +366,7 @@ export function renderGameBoard({
         if (val) socket.emit('game:wordchain:submit', { word: val });
       };
     }
+    restoreInputs();
     return;
   }
 
@@ -445,6 +475,7 @@ export function renderGameBoard({
 }
 
 export function drawIncomingStroke(container, stroke) {
+  drawStrokes.push(stroke);
   const canvas = container.querySelector('#draw-canvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -462,5 +493,6 @@ function escapeHtml(str) {
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }

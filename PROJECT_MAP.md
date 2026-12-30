@@ -129,3 +129,9 @@ flowchart TD
 
 ## 6. Copy-Paste Prompt for Any Next AI
 > "We are building **Anyone Play**, a ₹0-budget self-hosted social party game & voice platform. Read `PROJECT_MAP.md` first to understand the complete file map, REST/Socket contracts, and current state. Continue from **Section 5 (Phase 3 Roadmap)** and help me build the next feature while keeping everything ₹0 cost and synced to the `anyone play` Google Drive folder (`1yytYQPprDTUGzn4dgKqYlf_y86izc-Wd`)."
+
+
+---
+
+## 7. Security Fixes Merged (2026-12-30, Tyson — Admin)
+Verified audit fixes merged into latest code: admin takeover via session resume blocked (own-token required, admin claim required), socket impersonation blocked (token verified), uid-trust removed from all mutating APIs including wallet convert/payout, shop unlock, promo redeem and DM send/read (ownership check), malformed socket payload crash fixed, kicked-player cleanup, forged-token/default-secret fixed (set `SESSION_SECRET` in production; render.yaml generates it), economy validation (negative/NaN/self-gift), XSS escaping, WebRTC joiner/mic/PTT fixes, bot game hangs, room lifecycle, IST daily dates, CORS same-origin, auth rate limiting. Test suite: 102-check audit suite + 9 probes + new-endpoint auth tests, isolated throwaway DB. Do not revert these checks when adding features; every new mutating endpoint must verify the caller owns the uid it acts as.

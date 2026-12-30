@@ -240,11 +240,14 @@ function writeStoreToDb(targetStore) {
       upsertUser.run(user.uid, user.username || null, JSON.stringify(user));
     }
 
+    // Full replace so capped/trimmed lists don't resurrect on reload.
+    db.exec('DELETE FROM moments');
     const upsertMoment = db.prepare('INSERT OR REPLACE INTO moments (id, created_at, data) VALUES (?, ?, ?)');
     for (const m of targetStore.moments) {
       upsertMoment.run(m.id, m.createdAt || '', JSON.stringify(m));
     }
 
+    db.exec('DELETE FROM gift_history');
     const upsertGift = db.prepare('INSERT OR REPLACE INTO gift_history (id, ts, data) VALUES (?, ?, ?)');
     for (const g of targetStore.giftHistory) {
       upsertGift.run(g.id, Number(g.ts || 0), JSON.stringify(g));
@@ -325,7 +328,7 @@ export function computeUserLevel(user) {
 }
 
 export function ensureDailyProgress(user) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10); // IST
   if (!user.dailyProgress || user.dailyProgress.date !== today) {
     user.dailyProgress = {
       date: today,
@@ -355,8 +358,8 @@ export function createUser({ name, username = null, passwordHash = null, avatar 
     username: username ? String(username).trim().toLowerCase().slice(0, 24) : null,
     passwordHash,
     name: String(name || `Player ${uid}`).trim().slice(0, 24),
-    avatar,
-    color,
+    avatar: String(avatar || '🎮').slice(0, 8),
+    color: String(color || '#6366f1').slice(0, 20),
     bio: 'Ready to play & chat!',
     coins: store.settings.signupBonusCoins,
     diamonds: 0,

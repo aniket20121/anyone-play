@@ -4,7 +4,6 @@ const socket = io();
 const state = {
   user: null,
   token: localStorage.getItem('anyone_play_token') || '',
-  adminKey: localStorage.getItem('anyone_play_admin_key') || '',
   settings: null,
   gifts: [],
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
@@ -14,6 +13,7 @@ const state = {
   micOn: false,
   localStream: null,
   peers: new Map(), // remoteSocketId -> RTCPeerConnection
+  offeredPeers: new Set(),
 };
 
 const clearCanvasRef = { current: null };
@@ -22,7 +22,6 @@ const clearCanvasRef = { current: null };
 async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  if (state.adminKey) headers['x-admin-key'] = state.adminKey;
 
   const res = await fetch(`/api${path}`, {
     ...options,
@@ -79,7 +78,8 @@ function escapeHtml(str) {
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 // Init Session
@@ -102,7 +102,7 @@ async function init() {
   state.iceServers = rtcRes.iceServers || state.iceServers;
 
   syncHeader();
-  socket.emit('auth:online', { uid: state.user.uid });
+  socket.emit('auth:online', { uid: state.user.uid, token: state.token });
   loadRooms();
   loadSocial();
   loadRewardsAndChallenges();
@@ -181,7 +181,7 @@ async function loadRooms() {
 
 function joinRoom(roomId) {
   state.secretState = null;
-  socket.emit('room:join', { roomId, uid: state.user.uid });
+  socket.emit('room:join', { roomId, uid: state.user.uid, token: state.token });
   document.getElementById('room-view').classList.remove('hidden');
 }
 
@@ -189,6 +189,8 @@ async function leaveRoom() {
   stopMic();
   for (const pc of state.peers.values()) pc.close();
   state.peers.clear();
+  state.offeredPeers.clear();
+  document.getElementById('audio-container').innerHTML = '';
   socket.emit('room:leave');
   state.currentRoom = null;
   state.secretState = null;
@@ -227,9 +229,9 @@ function renderRoom() {
       const isSpeaking = state.speakingUids.has(occ.uid) && !seat.muted;
       const frameClass = occ.activeFrame ? `frame-${occ.activeFrame}` : '';
       return `
-        <div class="seat-box ${isSpeaking ? 'speaking' : ''}" data-seat="${seat.index}" data-uid="${occ.uid}">
+        <div class="seat-box ${isSpeaking ? 'speaking' : ''}" data-seat="${seat.index}" data-uid="${escapeHtml(occ.uid)}">
           <span class="seat-badge">${isSpeaking ? '<span class="eq-bars"><i></i><i></i><i></i></span>' : seat.muted ? '🔇' : '🎙️'}</span>
-          <div class="seat-avatar ${frameClass}">${occ.avatar}</div>
+          <div class="seat-avatar ${frameClass}">${escapeHtml(occ.avatar)}</div>
           <div class="seat-name">${occ.isHost ? '👑 ' : ''}${escapeHtml(occ.name)}</div>
           <div class="muted" style="font-size:0.62rem;">Lv.${occ.level || 1}${occ.titleBadge ? ` ${escapeHtml(occ.titleBadge)}` : ''}</div>
         </div>
@@ -280,7 +282,7 @@ function renderRoom() {
     .map((m) =>
       m.type === 'system'
         ? `<div class="chat-msg system">${escapeHtml(m.text)}</div>`
-        : `<div class="chat-msg ${m.bubble ? `bubble-${m.bubble}` : ''}"><strong>${m.avatar} ${escapeHtml(m.name)}:</strong> ${escapeHtml(m.text)}</div>`
+        : `<div class="chat-msg ${m.bubble ? `bubble-${escapeHtml(m.bubble)}` : ''}"><strong>${escapeHtml(m.avatar)} ${escapeHtml(m.name)}:</strong> ${escapeHtml(m.text)}</div>`
     )
     .join('');
   chatBox.scrollTop = chatBox.scrollHeight;
@@ -308,6 +310,13 @@ async function toggleMic() {
     btn.classList.add('mic-on');
     socket.emit('seat:mute', { muted: false });
     setupSpeakingDetector(state.localStream);
+    // Peers created while mic was off have no local track — add + renegotiate.
+    for (const [remoteId, pc] of state.peers) {
+      if (pc.getSenders().length === 0) {
+        state.localStream.getTracks().forEach((track) => pc.addTrack(track, state.localStream));
+        state.offeredPeers.delete(remoteId);
+      }
+    }
     connectVoicePeers();
   } catch {
     showToast('Mic permission nahi mili ya mic unavailable hai.');
@@ -389,7 +398,10 @@ async function connectVoicePeers() {
   if (!state.currentRoom) return;
   for (const p of state.currentRoom.participants) {
     if (!p.socketId || p.socketId === socket.id || p.isBot) continue;
+    if (state.offeredPeers.has(p.socketId)) continue;
     const pc = getOrCreatePeer(p.socketId);
+    if (pc.signalingState !== 'stable') continue;
+    state.offeredPeers.add(p.socketId);
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     socket.emit('webrtc:offer', { targetSocketId: p.socketId, offer });
@@ -445,8 +457,8 @@ function renderGiftGrid() {
   grid.innerHTML = filtered
     .map(
       (g) => `
-      <button class="gift-item ${(g.tier || 'normal') === 'luxury' ? 'luxury' : ''}" data-gift-id="${g.id}">
-        <div style="font-size:1.5rem;">${g.icon}</div>
+      <button class="gift-item ${(g.tier || 'normal') === 'luxury' ? 'luxury' : ''}" data-gift-id="${escapeHtml(g.id)}">
+        <div style="font-size:1.5rem;">${escapeHtml(g.icon)}</div>
         <div style="font-size:0.78rem;font-weight:700;">${escapeHtml(g.name)}</div>
         <div class="muted">🪙 ${g.cost * selectedGiftQty}</div>
       </button>
@@ -471,10 +483,11 @@ function openGiftModal(preselectUid) {
   const select = document.getElementById('gift-recipient-select');
   const recipients = state.currentRoom.participants.filter((p) => p.uid !== state.user.uid);
   if (recipients.length === 0) {
-    recipients.push(state.currentRoom.participants[0]);
+    showToast('Room me gift bhejne ke liye koi doosra player nahi hai.');
+    return;
   }
   select.innerHTML = recipients
-    .map((p) => `<option value="${p.uid}">${p.avatar} ${escapeHtml(p.name)} (${p.uid})</option>`)
+    .map((p) => `<option value="${escapeHtml(p.uid)}">${escapeHtml(p.avatar)} ${escapeHtml(p.name)} (${escapeHtml(p.uid)})</option>`)
     .join('');
   if (preselectUid) select.value = preselectUid;
 
@@ -517,7 +530,7 @@ async function loadSocial() {
   const reqHtml = pendingRequests
     .map(
       (u) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
-        <span>${u.avatar} ${escapeHtml(u.name)} (${u.uid})</span>
+        <span>${escapeHtml(u.avatar)} ${escapeHtml(u.name)} (${escapeHtml(u.uid)})</span>
         <button class="btn tiny primary" data-accept-uid="${u.uid}">Accept</button>
       </div>`
     )
@@ -525,8 +538,8 @@ async function loadSocial() {
   const frHtml = friends
     .map(
       (u) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
-        <span>${u.avatar} <strong>${escapeHtml(u.name)}</strong> <span class="muted">(${u.uid} • Lv.${u.level || 1})</span></span>
-        <button class="btn tiny primary" data-dm-uid="${u.uid}" data-dm-name="${escapeHtml(u.name)}">💬 Chat</button>
+        <span>${escapeHtml(u.avatar)} <strong>${escapeHtml(u.name)}</strong> <span class="muted">(${escapeHtml(u.uid)} • Lv.${u.level || 1})</span></span>
+        <button class="btn tiny primary" data-dm-uid="${escapeHtml(u.uid)}" data-dm-name="${escapeHtml(u.name)}">💬 Chat</button>
       </div>`
     )
     .join('');
@@ -547,7 +560,7 @@ async function loadSocial() {
   document.getElementById('moments-list').innerHTML = moments
     .map(
       (m) => `<div class="card">
-        <div><strong>${m.authorAvatar} ${escapeHtml(m.authorName)}</strong> <span class="muted">${m.uid}</span></div>
+        <div><strong>${escapeHtml(m.authorAvatar)} ${escapeHtml(m.authorName)}</strong> <span class="muted">${escapeHtml(m.uid)}</span></div>
         <div style="margin-top:6px;">${escapeHtml(m.text)}</div>
       </div>`
     )
@@ -562,7 +575,7 @@ async function searchUsers() {
     .filter((u) => u.uid !== state.user.uid)
     .map(
       (u) => `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
-        <span>${u.avatar} <strong>${escapeHtml(u.name)}</strong> <span class="muted">${u.uid}</span></span>
+        <span>${escapeHtml(u.avatar)} <strong>${escapeHtml(u.name)}</strong> <span class="muted">${escapeHtml(u.uid)}</span></span>
         <button class="btn tiny primary" data-add-uid="${u.uid}">+ Add</button>
       </div>`
     )
@@ -726,7 +739,7 @@ function renderLeaderboardList() {
           ? `🎁 ${u.giftsSentValue || 0}`
           : `🏅 Lv.${u.level || 1} (${u.points || 0} ⭐)`;
       return `<div class="card" style="display:flex;justify-content:space-between;align-items:center;">
-        <span>#${i + 1} ${u.avatar} <strong>${escapeHtml(u.name)}</strong> <span class="muted">Lv.${u.level || 1}</span></span>
+        <span>#${i + 1} ${escapeHtml(u.avatar)} <strong>${escapeHtml(u.name)}</strong> <span class="muted">Lv.${u.level || 1}</span></span>
         <span class="pill">${metric}</span>
       </div>`;
     })
@@ -966,9 +979,15 @@ function bindEvents() {
   document.getElementById('btn-add-bot').onclick = () => socket.emit('room:add-bot');
   document.getElementById('btn-mic-toggle').onclick = toggleMic;
   const pttBtn = document.getElementById('btn-ptt');
-  pttBtn.onpointerdown = () => { if (!state.micOn) toggleMic(); };
-  pttBtn.onpointerup = () => { if (state.micOn) toggleMic(); };
-  pttBtn.onpointerleave = () => { if (state.micOn) toggleMic(); };
+  let pttHeld = false;
+  pttBtn.onpointerdown = async () => {
+    pttHeld = true;
+    if (!state.micOn) await toggleMic();
+    if (!pttHeld && state.micOn) toggleMic();
+  };
+  const pttRelease = () => { pttHeld = false; if (state.micOn) toggleMic(); };
+  pttBtn.onpointerup = pttRelease;
+  pttBtn.onpointerleave = pttRelease;
   document.getElementById('btn-open-gift').onclick = () => openGiftModal();
   document.getElementById('btn-close-gift').onclick = () =>
     document.getElementById('modal-gift').classList.add('hidden');
@@ -1057,7 +1076,7 @@ function bindEvents() {
       state.token = res.token;
       localStorage.setItem('anyone_play_uid', res.user.uid);
       localStorage.setItem('anyone_play_token', res.token);
-      socket.emit('auth:online', { uid: res.user.uid });
+      socket.emit('auth:online', { uid: res.user.uid, token: res.token });
       syncHeader();
       loadSocial();
       document.getElementById('modal-auth').classList.add('hidden');
@@ -1069,12 +1088,25 @@ function bindEvents() {
 
   // Socket Listeners
   socket.on('connect', () => {
-    if (state.user?.uid) socket.emit('auth:online', { uid: state.user.uid });
+    if (state.user?.uid) socket.emit('auth:online', { uid: state.user.uid, token: state.token });
+    if (state.currentRoom && state.user?.uid) {
+      socket.emit('room:join', { roomId: state.currentRoom.roomId, uid: state.user.uid, token: state.token });
+    }
   });
   socket.on('rooms:updated', loadRooms);
   socket.on('room:state', (room) => {
     state.currentRoom = room;
+    const liveSocketIds = new Set(room.participants.map((p) => p.socketId).filter(Boolean));
+    for (const [remoteId, pc] of state.peers) {
+      if (!liveSocketIds.has(remoteId)) {
+        pc.close();
+        state.peers.delete(remoteId);
+        state.offeredPeers.delete(remoteId);
+        document.getElementById(`audio-${remoteId}`)?.remove();
+      }
+    }
     renderRoom();
+    if (state.micOn) connectVoicePeers();
   });
   socket.on('game:secret', (secret) => {
     state.secretState = secret;
@@ -1098,7 +1130,7 @@ function bindEvents() {
     if (isLuxury) {
       const overlay = document.getElementById('luxury-gift-overlay');
       overlay.innerHTML = `
-        <div class="luxury-icon">${gift.icon}</div>
+        <div class="luxury-icon">${escapeHtml(gift.icon)}</div>
         <div class="luxury-title">${escapeHtml(fromName)} sent ${qty}x ${escapeHtml(gift.name)}!</div>
         <div class="luxury-sub">To ${escapeHtml(toName)} • 🪙 ${totalCost || gift.cost} Coins</div>
       `;
@@ -1188,7 +1220,7 @@ function bindEvents() {
   socket.on('error:toast', showToast);
 }
 
-init();
+init().catch(() => showToast('Server se connect nahi ho paaya — page refresh karein.'));
 
 setInterval(() => {
   const g = state.currentRoom?.game;

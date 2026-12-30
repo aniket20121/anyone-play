@@ -13,8 +13,10 @@ import {
   startGame,
   rewardWinners,
   getAllParticipantUids,
+  addBotSpyClues,
 } from './src/games/engine.js';
 import { createApiRouter } from './src/routes/api.js';
+import { verifySessionToken } from './src/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -22,11 +24,11 @@ const PORT = Number(process.env.PORT || 3000);
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: '*' },
+  cors: { origin: process.env.CORS_ORIGIN || false },
 });
 
 app.set('trust proxy', 1);
-app.use(cors());
+app.use(cors({ origin: process.env.CORS_ORIGIN || false }));
 app.use(express.json({ limit: '1mb' }));
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -51,6 +53,7 @@ function ensureStarterRooms() {
     mode: 'voice',
     language: 'Hindi / English',
     tags: ['chill', 'music', 'friends'],
+    isStarter: true,
     hostUser: owner,
   });
   createRoom({
@@ -58,6 +61,7 @@ function ensureStarterRooms() {
     mode: 'spy',
     language: 'Hindi / English',
     tags: ['spy', 'voice', 'party'],
+    isStarter: true,
     hostUser: owner,
   });
 }
@@ -79,44 +83,117 @@ function removePlayerFromRoom(room, uid) {
   if (room.hostUid === uid && room.players.size > 0) {
     room.hostUid = room.players.keys().next().value;
   }
+
+  // Keep an active game from hanging forever on a departed player.
+  const game = room.game;
+  if (game.status === 'active') {
+    if (game.spyData) {
+      game.spyData.aliveUids = game.spyData.aliveUids.filter((u) => u !== uid);
+      delete game.spyData.clues[uid];
+      delete game.spyData.votes[uid];
+    }
+    if (game.werewolfData) {
+      game.werewolfData.aliveUids = game.werewolfData.aliveUids.filter((u) => u !== uid);
+      delete game.werewolfData.votes[uid];
+    }
+    if (game.micData && game.micData.holderUid === uid) {
+      game.micData.holderUid = null;
+      game.micData.votes = {};
+      game.phase = 'race';
+    }
+    if (game.drawData && game.drawData.drawerUid === uid) {
+      game.status = 'ended';
+      game.phase = 'ended';
+      game.winner = 'Drawer room chhod gaye — round khatam.';
+    }
+    if (game.truthDareData && game.truthDareData.targetUid === uid) {
+      game.status = 'ended';
+      game.phase = 'ended';
+      game.winner = 'Player room chhod gaye — round khatam.';
+    }
+    for (const key of ['wordChainData', 'ludoData']) {
+      const data = game[key];
+      if (data && data.turnOrder.includes(uid)) {
+        const wasTurn = data.turnUid === uid;
+        data.turnOrder = data.turnOrder.filter((u) => u !== uid);
+        if (data.turnOrder.length === 0) {
+          game.status = 'ended';
+          game.phase = 'ended';
+          game.winner = 'Sab players chale gaye — round khatam.';
+        } else {
+          data.turnIndex = Math.min(data.turnIndex, data.turnOrder.length - 1);
+          if (wasTurn) data.turnUid = data.turnOrder[data.turnIndex];
+        }
+      }
+    }
+  }
+
+  // Clean up empty user-created rooms (starter rooms stay).
+  if (!room.isStarter && room.players.size === 0) {
+    if (room._botTimer) clearInterval(room._botTimer);
+    rooms.delete(room.roomId);
+  }
+}
+
+function isAuthedAs(socket, uid, token) {
+  const decoded = verifySessionToken(token);
+  return Boolean(decoded && decoded.uid === uid);
 }
 
 io.on('connection', (socket) => {
-  let activeUid = null;
-  let activeRoomId = null;
+  // Kept on socket.data so a host kick can clear the target's room state.
+  socket.data.activeUid = null;
+  socket.data.activeRoomId = null;
 
   const markOnline = (uid) => {
     if (!uid || !store.users[uid]) return;
-    activeUid = uid;
+    socket.data.activeUid = uid;
     if (!onlineUids.has(uid)) onlineUids.set(uid, new Set());
     onlineUids.get(uid).add(socket.id);
   };
 
-  socket.on('auth:online', ({ uid }) => {
+  socket.on('auth:online', (payload = {}) => {
+
+    const { uid, token } = payload || {};
+    if (!isAuthedAs(socket, uid, token)) return;
     markOnline(uid);
   });
 
-  socket.on('room:join', ({ roomId, uid }) => {
+  socket.on('room:join', (payload = {}) => {
+
+    const { roomId, uid, token } = payload || {};
     const room = rooms.get(String(roomId));
     const user = store.users[uid];
     if (!room || !user) {
       socket.emit('error:toast', 'Room ya User nahi mila.');
       return;
     }
+    if (!isAuthedAs(socket, uid, token)) {
+      socket.emit('error:toast', 'Session expired hai — app refresh karein.');
+      return;
+    }
+    if (!room.players.has(uid) && room.players.size + room.bots.length >= room.maxPlayers) {
+      socket.emit('error:toast', 'Room full hai!');
+      return;
+    }
     markOnline(uid);
 
-    if (activeRoomId && activeRoomId !== room.roomId) {
-      const prevRoom = rooms.get(activeRoomId);
-      if (prevRoom && activeUid) {
-        removePlayerFromRoom(prevRoom, activeUid);
-        socket.leave(activeRoomId);
+    if (socket.data.activeRoomId && socket.data.activeRoomId !== room.roomId) {
+      const prevRoom = rooms.get(socket.data.activeRoomId);
+      if (prevRoom && socket.data.activeUid) {
+        removePlayerFromRoom(prevRoom, socket.data.activeUid);
+        socket.leave(socket.data.activeRoomId);
         emitRoomState(prevRoom);
       }
     }
 
-    activeUid = uid;
-    activeRoomId = room.roomId;
+    socket.data.activeUid = uid;
+    socket.data.activeRoomId = room.roomId;
     socket.join(room.roomId);
+
+    // If the original host is gone, the joiner becomes host so the room
+    // is never stuck without anyone able to start the game.
+    if (!room.players.has(room.hostUid)) room.hostUid = uid;
 
     room.players.set(uid, {
       uid: user.uid,
@@ -142,37 +219,38 @@ io.on('connection', (socket) => {
   });
 
   socket.on('room:leave', () => {
-    if (!activeRoomId || !activeUid) return;
-    const room = rooms.get(activeRoomId);
+    if (!socket.data.activeRoomId || !socket.data.activeUid) return;
+    const room = rooms.get(socket.data.activeRoomId);
     if (room) {
-      removePlayerFromRoom(room, activeUid);
-      socket.leave(activeRoomId);
+      removePlayerFromRoom(room, socket.data.activeUid);
+      socket.leave(socket.data.activeRoomId);
       emitRoomState(room);
     }
-    activeRoomId = null;
+    socket.data.activeRoomId = null;
   });
 
   // Voice Seats & WebRTC Signaling
-  socket.on('seat:take', ({ seatIndex }) => {
-    const room = rooms.get(activeRoomId);
-    if (!room || !activeUid) return;
+  socket.on('seat:take', (payload = {}) => {
+    const { seatIndex } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || !socket.data.activeUid) return;
     const target = room.seats[seatIndex];
     if (!target || target.locked || target.uid) return;
 
     for (const s of room.seats) {
-      if (s.uid === activeUid) s.uid = null;
+      if (s.uid === socket.data.activeUid) s.uid = null;
     }
-    target.uid = activeUid;
+    target.uid = socket.data.activeUid;
     target.muted = false;
-    recordDailyAction(store.users[activeUid], 'joinedSeat');
+    recordDailyAction(store.users[socket.data.activeUid], 'joinedSeat');
     emitRoomState(room);
   });
 
   socket.on('seat:leave', () => {
-    const room = rooms.get(activeRoomId);
-    if (!room || !activeUid) return;
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || !socket.data.activeUid) return;
     for (const s of room.seats) {
-      if (s.uid === activeUid) {
+      if (s.uid === socket.data.activeUid) {
         s.uid = null;
         s.muted = false;
       }
@@ -180,19 +258,23 @@ io.on('connection', (socket) => {
     emitRoomState(room);
   });
 
-  socket.on('seat:mute', ({ muted }) => {
-    const room = rooms.get(activeRoomId);
-    if (!room || !activeUid) return;
-    const seat = room.seats.find((s) => s.uid === activeUid);
+  socket.on('seat:mute', (payload = {}) => {
+
+    const { muted } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || !socket.data.activeUid) return;
+    const seat = room.seats.find((s) => s.uid === socket.data.activeUid);
     if (seat) {
       seat.muted = Boolean(muted);
       emitRoomState(room);
     }
   });
 
-  socket.on('seat:lock', ({ seatIndex, locked }) => {
-    const room = rooms.get(activeRoomId);
-    if (!room || activeUid !== room.hostUid) return;
+  socket.on('seat:lock', (payload = {}) => {
+
+    const { seatIndex, locked } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || socket.data.activeUid !== room.hostUid) return;
     const seat = room.seats[seatIndex];
     if (seat) {
       seat.locked = Boolean(locked);
@@ -201,9 +283,11 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('seat:force-mute', ({ targetUid }) => {
-    const room = rooms.get(activeRoomId);
-    if (!room || activeUid !== room.hostUid) return;
+  socket.on('seat:force-mute', (payload = {}) => {
+
+    const { targetUid } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || socket.data.activeUid !== room.hostUid) return;
     const seat = room.seats.find((s) => s.uid === targetUid);
     if (seat) {
       seat.muted = true;
@@ -216,13 +300,19 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('room:kick', ({ targetUid }) => {
-    const room = rooms.get(activeRoomId);
-    if (!room || activeUid !== room.hostUid || targetUid === activeUid) return;
+  socket.on('room:kick', (payload = {}) => {
+
+    const { targetUid } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || socket.data.activeUid !== room.hostUid || targetUid === socket.data.activeUid) return;
     const targetPlayer = room.players.get(targetUid);
     if (targetPlayer) {
       io.to(targetPlayer.socketId).emit('room:kicked', 'Host ne aapko room se remove kar diya.');
-      io.sockets.sockets.get(targetPlayer.socketId)?.leave(room.roomId);
+      const targetSocket = io.sockets.sockets.get(targetPlayer.socketId);
+      if (targetSocket) {
+        targetSocket.leave(room.roomId);
+        targetSocket.data.activeRoomId = null;
+      }
     }
     room.bots = room.bots.filter((b) => b.uid !== targetUid);
     removePlayerFromRoom(room, targetUid);
@@ -230,27 +320,41 @@ io.on('connection', (socket) => {
     emitRoomState(room);
   });
 
-  socket.on('webrtc:offer', ({ targetSocketId, offer }) => {
+  socket.on('webrtc:offer', (payload = {}) => {
+
+    const { targetSocketId, offer } = payload || {};
+    const target = io.sockets.sockets.get(targetSocketId);
+    if (!target || !socket.data.activeRoomId || target.data.activeRoomId !== socket.data.activeRoomId) return;
     io.to(targetSocketId).emit('webrtc:offer', { fromSocketId: socket.id, offer });
   });
 
-  socket.on('webrtc:answer', ({ targetSocketId, answer }) => {
+  socket.on('webrtc:answer', (payload = {}) => {
+
+    const { targetSocketId, answer } = payload || {};
+    const target = io.sockets.sockets.get(targetSocketId);
+    if (!target || !socket.data.activeRoomId || target.data.activeRoomId !== socket.data.activeRoomId) return;
     io.to(targetSocketId).emit('webrtc:answer', { fromSocketId: socket.id, answer });
   });
 
-  socket.on('webrtc:ice', ({ targetSocketId, candidate }) => {
+  socket.on('webrtc:ice', (payload = {}) => {
+
+    const { targetSocketId, candidate } = payload || {};
+    const target = io.sockets.sockets.get(targetSocketId);
+    if (!target || !socket.data.activeRoomId || target.data.activeRoomId !== socket.data.activeRoomId) return;
     io.to(targetSocketId).emit('webrtc:ice', { fromSocketId: socket.id, candidate });
   });
 
-  socket.on('voice:speaking', ({ speaking }) => {
-    if (!activeRoomId || !activeUid) return;
-    socket.to(activeRoomId).emit('voice:speaking', { uid: activeUid, speaking: Boolean(speaking) });
+  socket.on('voice:speaking', (payload = {}) => {
+
+    const { speaking } = payload || {};
+    if (!socket.data.activeRoomId || !socket.data.activeUid) return;
+    socket.to(socket.data.activeRoomId).emit('voice:speaking', { uid: socket.data.activeUid, speaking: Boolean(speaking) });
   });
 
   // Add practice bot for solo testing
   socket.on('room:add-bot', () => {
-    const room = rooms.get(activeRoomId);
-    if (!room || activeUid !== room.hostUid) return;
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || socket.data.activeUid !== room.hostUid) return;
     if (room.bots.length >= 6) return;
     const botIndex = room.bots.length + 1;
     const botUid = `BOT-${room.roomId}-${botIndex}`;
@@ -269,10 +373,11 @@ io.on('connection', (socket) => {
   });
 
   // Chat + Draw & Guess checking
-  socket.on('chat:send', ({ text }) => {
-    const room = rooms.get(activeRoomId);
-    const user = store.users[activeUid];
-    if (!room || !user) return;
+  socket.on('chat:send', (payload = {}) => {
+    const { text } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
+    const user = store.users[socket.data.activeUid];
+    if (!room || !user || !room.players.has(socket.data.activeUid)) return;
     const cleanText = String(text || '').trim().slice(0, 200);
     if (!cleanText) return;
 
@@ -281,16 +386,16 @@ io.on('connection', (socket) => {
       room.game.mode === 'draw' &&
       room.game.status === 'active' &&
       room.game.drawData &&
-      activeUid !== room.game.drawData.drawerUid
+      socket.data.activeUid !== room.game.drawData.drawerUid
     ) {
       const targetWord = room.game.drawData.word.toLowerCase();
       if (cleanText.toLowerCase() === targetWord) {
-        if (!room.game.drawData.guessedUids.includes(activeUid)) {
-          room.game.drawData.guessedUids.push(activeUid);
-          room.game.drawData.scores[activeUid] = (room.game.drawData.scores[activeUid] || 0) + 100;
+        if (!room.game.drawData.guessedUids.includes(socket.data.activeUid)) {
+          room.game.drawData.guessedUids.push(socket.data.activeUid);
+          room.game.drawData.scores[socket.data.activeUid] = (room.game.drawData.scores[socket.data.activeUid] || 0) + 100;
           room.game.drawData.scores[room.game.drawData.drawerUid] =
             (room.game.drawData.scores[room.game.drawData.drawerUid] || 0) + 50;
-          const reward = rewardWinners([activeUid, room.game.drawData.drawerUid]);
+          const reward = rewardWinners([socket.data.activeUid, room.game.drawData.drawerUid]);
           room.game.status = 'ended';
           room.game.phase = 'ended';
           room.game.winner = `${user.name} ne sahi guess kiya! (+${reward} coins)`;
@@ -305,7 +410,7 @@ io.on('connection', (socket) => {
     // Check Emoji Quiz auto-match
     if (room.game.mode === 'emojiquiz' && room.game.status === 'active' && room.game.emojiQuizData) {
       if (cleanText.toLowerCase() === room.game.emojiQuizData.answer.toLowerCase()) {
-        const reward = rewardWinners([activeUid]);
+        const reward = rewardWinners([socket.data.activeUid]);
         room.game.status = 'ended';
         room.game.phase = 'ended';
         room.game.winner = `🎬 ${user.name} ne sahi jawab "${room.game.emojiQuizData.answer}" diya! (+${reward} coins)`;
@@ -332,27 +437,27 @@ io.on('connection', (socket) => {
   });
 
   // Live Voice Soundboard Reactions & Floating Emojis & Room Moods
-  socket.on('sound:effect', ({ soundId }) => {
-    const room = rooms.get(activeRoomId);
-    const user = store.users[activeUid];
+  socket.on('sound:effect', ({ soundId } = {}) => {
+    const room = rooms.get(socket.data.activeRoomId);
+    const user = store.users[socket.data.activeUid];
     if (!room || !user) return;
     const allowed = ['clap', 'laugh', 'drum', 'alert'];
     if (!allowed.includes(soundId)) return;
     io.to(room.roomId).emit('sound:effect', { uid: user.uid, name: user.name, soundId });
   });
 
-  socket.on('room:react', ({ emoji }) => {
-    const room = rooms.get(activeRoomId);
-    const user = store.users[activeUid];
+  socket.on('room:react', ({ emoji } = {}) => {
+    const room = rooms.get(socket.data.activeRoomId);
+    const user = store.users[socket.data.activeUid];
     if (!room || !user) return;
     const allowed = ['💖', '🌸', '🔥', '😂', '✨', '👑'];
     if (!allowed.includes(emoji)) return;
     io.to(room.roomId).emit('room:react', { emoji, name: user.name });
   });
 
-  socket.on('room:theme', ({ mood }) => {
-    const room = rooms.get(activeRoomId);
-    if (!room || activeUid !== room.hostUid) return;
+  socket.on('room:theme', ({ mood } = {}) => {
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || socket.data.activeUid !== room.hostUid) return;
     if (['sakura', 'lavender', 'neon', 'starlight'].includes(mood)) {
       room.themeMood = mood;
       emitRoomState(room);
@@ -360,23 +465,32 @@ io.on('connection', (socket) => {
   });
 
   socket.on('room:raise-hand', () => {
-    const room = rooms.get(activeRoomId);
-    if (!room || !activeUid) return;
-    if (!room.raisedHands.includes(activeUid)) {
-      room.raisedHands.push(activeUid);
-      addSystemMessage(room, `✋ ${store.users[activeUid]?.name || activeUid} mic seat mang rahe hain!`);
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || !socket.data.activeUid) return;
+    if (!room.raisedHands.includes(socket.data.activeUid)) {
+      room.raisedHands.push(socket.data.activeUid);
+      addSystemMessage(room, `✋ ${store.users[socket.data.activeUid]?.name || socket.data.activeUid} mic seat mang rahe hain!`);
     } else {
-      room.raisedHands = room.raisedHands.filter((u) => u !== activeUid);
+      room.raisedHands = room.raisedHands.filter((u) => u !== socket.data.activeUid);
     }
     emitRoomState(room);
   });
 
   // Gift & Reward System (WePlay-style tiered + quantity combo)
-  socket.on('gift:send', ({ targetUid, giftId, qty = 1 }) => {
-    const room = rooms.get(activeRoomId);
-    const sender = store.users[activeUid];
+  socket.on('gift:send', (payload = {}) => {
+    const { targetUid, giftId, qty = 1 } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
+    const sender = store.users[socket.data.activeUid];
     const gift = store.gifts.find((g) => g.id === giftId);
-    if (!room || !sender || !gift) return;
+    if (!room || !sender || !gift || !room.players.has(socket.data.activeUid)) return;
+    if (targetUid === socket.data.activeUid) {
+      socket.emit('error:toast', 'Khud ko gift nahi bhej sakte.');
+      return;
+    }
+    if (!room.players.has(targetUid) && !room.bots.some((b) => b.uid === targetUid)) {
+      socket.emit('error:toast', 'Gift sirf room ke player ko bhej sakte hain.');
+      return;
+    }
 
     const cleanQty = Math.max(1, Math.min(99, Number(qty) || 1));
     const totalCost = gift.cost * cleanQty;
@@ -452,8 +566,8 @@ io.on('connection', (socket) => {
 
   // Mini-Game Events
   socket.on('game:start', () => {
-    const room = rooms.get(activeRoomId);
-    if (!room || activeUid !== room.hostUid) return;
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || socket.data.activeUid !== room.hostUid) return;
     const result = startGame(room, io);
     if (!result.ok) {
       socket.emit('error:toast', result.error);
@@ -467,24 +581,32 @@ io.on('connection', (socket) => {
 
   // Draw & Guess strokes
   socket.on('draw:stroke', (stroke) => {
-    const room = rooms.get(activeRoomId);
-    if (!room || room.game.mode !== 'draw' || room.game.drawData?.drawerUid !== activeUid) return;
-    socket.to(room.roomId).emit('draw:stroke', stroke);
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || room.game.mode !== 'draw' || room.game.drawData?.drawerUid !== socket.data.activeUid) return;
+    if (!stroke || typeof stroke !== 'object') return;
+    const clean = {
+      x1: Number(stroke.x1) || 0, y1: Number(stroke.y1) || 0,
+      x2: Number(stroke.x2) || 0, y2: Number(stroke.y2) || 0,
+      color: String(stroke.color || '#111827').slice(0, 16),
+      width: Math.max(1, Math.min(20, Number(stroke.width) || 4)),
+    };
+    socket.to(room.roomId).emit('draw:stroke', clean);
   });
 
   socket.on('draw:clear', () => {
-    const room = rooms.get(activeRoomId);
-    if (!room || room.game.mode !== 'draw' || room.game.drawData?.drawerUid !== activeUid) return;
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || room.game.mode !== 'draw' || room.game.drawData?.drawerUid !== socket.data.activeUid) return;
     io.to(room.roomId).emit('draw:clear');
   });
 
   // Who's the Spy actions
-  socket.on('game:spy:clue', ({ clue }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:spy:clue', (payload = {}) => {
+    const { clue } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'spy' || room.game.status !== 'active') return;
     const spy = room.game.spyData;
-    if (!spy.aliveUids.includes(activeUid)) return;
-    spy.clues[activeUid] = String(clue || '').trim().slice(0, 80);
+    if (!spy.aliveUids.includes(socket.data.activeUid)) return;
+    spy.clues[socket.data.activeUid] = String(clue || '').trim().slice(0, 80);
 
     // Move to voting once all alive players have given clues
     if (spy.aliveUids.every((uid) => spy.clues[uid])) {
@@ -501,13 +623,15 @@ io.on('connection', (socket) => {
     emitRoomState(room);
   });
 
-  socket.on('game:spy:vote', ({ targetUid }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:spy:vote', (payload = {}) => {
+
+    const { targetUid } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'spy' || room.game.phase !== 'voting') return;
     const spy = room.game.spyData;
-    if (!spy.aliveUids.includes(activeUid) || !spy.aliveUids.includes(targetUid)) return;
+    if (!spy.aliveUids.includes(socket.data.activeUid) || !spy.aliveUids.includes(targetUid)) return;
 
-    spy.votes[activeUid] = targetUid;
+    spy.votes[socket.data.activeUid] = targetUid;
     if (spy.aliveUids.every((uid) => spy.votes[uid])) {
       const tally = {};
       for (const v of Object.values(spy.votes)) tally[v] = (tally[v] || 0) + 1;
@@ -533,6 +657,7 @@ io.on('connection', (socket) => {
         room.game.phase = 'clues';
         spy.clues = {};
         spy.votes = {};
+        addBotSpyClues(room);
         addSystemMessage(room, `❌ ${ejectedUid} Spy nahi tha! Agla round shuru.`);
       }
     }
@@ -540,61 +665,71 @@ io.on('connection', (socket) => {
   });
 
   // Mic Grab actions
+  const finishMicGrabIfVoted = (room) => {
+    const mic = room.game.micData;
+    const votersCount = Math.max(1, room.players.size + room.bots.length - 1);
+    if (Object.keys(mic.votes).length < votersCount) return;
+    const likes = Object.values(mic.votes).filter(Boolean).length;
+    if (likes >= Math.ceil(votersCount / 2)) {
+      const reward = rewardWinners([mic.holderUid]);
+      room.game.winner = `Mic Star Pass! (+${reward} coins)`;
+      addSystemMessage(room, `🌟 Audience ko gaana pasand aaya! +${reward} coins reward!`);
+    } else {
+      room.game.winner = 'Better luck next round!';
+      addSystemMessage(room, `😅 Is round me pass votes nahi mile.`);
+    }
+    room.game.status = 'ended';
+    room.game.phase = 'ended';
+  };
+
   socket.on('game:micgrab:buzz', () => {
-    const room = rooms.get(activeRoomId);
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'micgrab' || room.game.status !== 'active') return;
+    if (!room.players.has(socket.data.activeUid)) return;
     const mic = room.game.micData;
     if (mic.holderUid) return;
-    mic.holderUid = activeUid;
+    mic.holderUid = socket.data.activeUid;
     room.game.phase = 'singing';
-    const user = store.users[activeUid];
-    addSystemMessage(room, `🎤 ${user?.name || activeUid} ne Mic Grab kar liya! Ab gaana sunao!`);
+    const user = store.users[socket.data.activeUid];
+    addSystemMessage(room, `🎤 ${user?.name || socket.data.activeUid} ne Mic Grab kar liya! Ab gaana sunao!`);
+    // Bots are audience too — they vote so solo+bot games can finish.
+    for (const b of room.bots) mic.votes[b.uid] = true;
+    finishMicGrabIfVoted(room);
     emitRoomState(room);
   });
 
-  socket.on('game:micgrab:vote', ({ like }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:micgrab:vote', (payload = {}) => {
+    const { like } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'micgrab' || room.game.phase !== 'singing') return;
     const mic = room.game.micData;
-    if (!mic.holderUid || activeUid === mic.holderUid) return;
-    mic.votes[activeUid] = Boolean(like);
-
-    const votersCount = Math.max(1, room.players.size - 1);
-    if (Object.keys(mic.votes).length >= votersCount) {
-      const likes = Object.values(mic.votes).filter(Boolean).length;
-      if (likes >= Math.ceil(votersCount / 2)) {
-        const reward = rewardWinners([mic.holderUid]);
-        room.game.winner = `Mic Star Pass! (+${reward} coins)`;
-        addSystemMessage(room, `🌟 Audience ko gaana pasand aaya! +${reward} coins reward!`);
-      } else {
-        room.game.winner = 'Better luck next round!';
-        addSystemMessage(room, `😅 Is round me pass votes nahi mile.`);
-      }
-      room.game.status = 'ended';
-      room.game.phase = 'ended';
-    }
+    if (!mic.holderUid || socket.data.activeUid === mic.holderUid) return;
+    if (!room.players.has(socket.data.activeUid)) return;
+    mic.votes[socket.data.activeUid] = Boolean(like);
+    finishMicGrabIfVoted(room);
     emitRoomState(room);
   });
 
   // Space Werewolf actions
-  socket.on('game:werewolf:move', ({ zone }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:werewolf:move', (payload = {}) => {
+    const { zone } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'werewolf' || room.game.phase !== 'tasks') return;
     const ww = room.game.werewolfData;
-    if (!ww.aliveUids.includes(activeUid) || !ww.zones.includes(zone)) return;
-    ww.playerLocations[activeUid] = zone;
+    if (!ww.aliveUids.includes(socket.data.activeUid) || !ww.zones.includes(zone)) return;
+    ww.playerLocations[socket.data.activeUid] = zone;
     emitRoomState(room);
   });
 
   socket.on('game:werewolf:task', () => {
-    const room = rooms.get(activeRoomId);
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'werewolf' || room.game.phase !== 'tasks') return;
     const ww = room.game.werewolfData;
-    if (ww.impostorUids.includes(activeUid) || !ww.aliveUids.includes(activeUid)) return;
+    if (ww.impostorUids.includes(socket.data.activeUid) || !ww.aliveUids.includes(socket.data.activeUid)) return;
 
-    const done = ww.playerTasksDone[activeUid] || 0;
+    const done = ww.playerTasksDone[socket.data.activeUid] || 0;
     if (done >= 3) return;
-    ww.playerTasksDone[activeUid] = done + 1;
+    ww.playerTasksDone[socket.data.activeUid] = done + 1;
     ww.tasksDone += 1;
 
     if (ww.tasksDone >= ww.totalTasks) {
@@ -608,11 +743,13 @@ io.on('connection', (socket) => {
     emitRoomState(room);
   });
 
-  socket.on('game:werewolf:kill', ({ targetUid }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:werewolf:kill', (payload = {}) => {
+
+    const { targetUid } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'werewolf' || room.game.phase !== 'tasks') return;
     const ww = room.game.werewolfData;
-    if (!ww.impostorUids.includes(activeUid) || !ww.aliveUids.includes(targetUid)) return;
+    if (!ww.impostorUids.includes(socket.data.activeUid) || !ww.aliveUids.includes(targetUid)) return;
     if (ww.impostorUids.includes(targetUid)) return;
 
     ww.aliveUids = ww.aliveUids.filter((u) => u !== targetUid);
@@ -631,12 +768,12 @@ io.on('connection', (socket) => {
   });
 
   socket.on('game:werewolf:meeting', () => {
-    const room = rooms.get(activeRoomId);
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'werewolf' || room.game.phase !== 'tasks') return;
     const ww = room.game.werewolfData;
-    if (!ww.aliveUids.includes(activeUid)) return;
+    if (!ww.aliveUids.includes(socket.data.activeUid)) return;
     room.game.phase = 'voting';
-    ww.meetingReason = `${store.users[activeUid]?.name || activeUid} ne Emergency Meeting bulayi!`;
+    ww.meetingReason = `${store.users[socket.data.activeUid]?.name || socket.data.activeUid} ne Emergency Meeting bulayi!`;
     ww.votes = {};
     for (const b of room.bots) {
       if (ww.aliveUids.includes(b.uid)) {
@@ -648,13 +785,15 @@ io.on('connection', (socket) => {
     emitRoomState(room);
   });
 
-  socket.on('game:werewolf:vote', ({ targetUid }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:werewolf:vote', (payload = {}) => {
+
+    const { targetUid } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'werewolf' || room.game.phase !== 'voting') return;
     const ww = room.game.werewolfData;
-    if (!ww.aliveUids.includes(activeUid) || !ww.aliveUids.includes(targetUid)) return;
+    if (!ww.aliveUids.includes(socket.data.activeUid) || !ww.aliveUids.includes(targetUid)) return;
 
-    ww.votes[activeUid] = targetUid;
+    ww.votes[socket.data.activeUid] = targetUid;
     if (ww.aliveUids.every((uid) => ww.votes[uid])) {
       const tally = {};
       for (const v of Object.values(ww.votes)) tally[v] = (tally[v] || 0) + 1;
@@ -686,22 +825,25 @@ io.on('connection', (socket) => {
   });
 
   // Truth or Dare actions
-  socket.on('game:truthdare:pick', ({ choice }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:truthdare:pick', (payload = {}) => {
+    const { choice } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'truthdare' || room.game.status !== 'active') return;
     const td = room.game.truthDareData;
-    if (td.targetUid !== activeUid) return;
+    if (td.targetUid !== socket.data.activeUid) return;
     td.choice = choice === 'dare' ? 'dare' : 'truth';
     td.prompt = td.choice === 'dare' ? td.dareSample : td.truthSample;
     room.game.phase = 'performing';
-    addSystemMessage(room, `🎯 ${activeUid} ne ${td.choice.toUpperCase()} chuna: "${td.prompt}"`);
+    addSystemMessage(room, `🎯 ${socket.data.activeUid} ne ${td.choice.toUpperCase()} chuna: "${td.prompt}"`);
     emitRoomState(room);
   });
 
-  socket.on('game:truthdare:complete', ({ passed }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:truthdare:complete', (payload = {}) => {
+
+    const { passed } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'truthdare' || room.game.phase !== 'performing') return;
-    if (activeUid !== room.hostUid) return;
+    if (socket.data.activeUid !== room.hostUid) return;
     const td = room.game.truthDareData;
     if (passed) {
       const reward = rewardWinners([td.targetUid]);
@@ -715,11 +857,12 @@ io.on('connection', (socket) => {
   });
 
   // Word Chain actions
-  socket.on('game:wordchain:submit', ({ word }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:wordchain:submit', (payload = {}) => {
+    const { word } = payload || {};
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'wordchain' || room.game.status !== 'active') return;
     const wc = room.game.wordChainData;
-    if (wc.turnUid !== activeUid) return;
+    if (wc.turnUid !== socket.data.activeUid) return;
 
     const clean = String(word || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
     if (clean.length < 2) {
@@ -755,8 +898,8 @@ io.on('connection', (socket) => {
       return false;
     };
 
-    const ended = advanceWordChain(activeUid, clean);
-    addSystemMessage(room, `🔤 ${activeUid}: "${clean}" → Next letter: "${wc.requiredLetter}"`);
+    const ended = advanceWordChain(socket.data.activeUid, clean);
+    addSystemMessage(room, `🔤 ${socket.data.activeUid}: "${clean}" → Next letter: "${wc.requiredLetter}"`);
 
     // Auto-play if next player is a Bot
     const botWords = {
@@ -781,10 +924,10 @@ io.on('connection', (socket) => {
 
   // Quick Ludo actions
   socket.on('game:ludo:roll', () => {
-    const room = rooms.get(activeRoomId);
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'ludo' || room.game.status !== 'active') return;
     const ld = room.game.ludoData;
-    if (ld.turnUid !== activeUid) return;
+    if (ld.turnUid !== socket.data.activeUid) return;
 
     const applyRoll = (uid) => {
       const roll = Math.floor(Math.random() * 6) + 1;
@@ -808,7 +951,7 @@ io.on('connection', (socket) => {
       return false;
     };
 
-    let finished = applyRoll(activeUid);
+    let finished = applyRoll(socket.data.activeUid);
     while (!finished && room.game.status === 'active' && ld.turnUid.startsWith('BOT-')) {
       finished = applyRoll(ld.turnUid);
     }
@@ -817,12 +960,12 @@ io.on('connection', (socket) => {
   });
 
   // Bestie Vibe Match actions
-  socket.on('game:bestie:answer', ({ answers }) => {
-    const room = rooms.get(activeRoomId);
+  socket.on('game:bestie:answer', ({ answers } = {}) => {
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'bestie' || room.game.status !== 'active') return;
     const bd = room.game.bestieData;
-    if (!bd.pairUids.includes(activeUid) || !Array.isArray(answers)) return;
-    bd.answers[activeUid] = answers.slice(0, bd.questions.length);
+    if (!bd.pairUids.includes(socket.data.activeUid) || !Array.isArray(answers)) return;
+    bd.answers[socket.data.activeUid] = answers.slice(0, bd.questions.length);
 
     const [u1, u2] = bd.pairUids;
     if (bd.answers[u1]?.length === bd.questions.length && bd.answers[u2]?.length === bd.questions.length) {
@@ -843,11 +986,11 @@ io.on('connection', (socket) => {
 
   // Lucky Spin Wheel action
   socket.on('game:wheel:spin', () => {
-    const room = rooms.get(activeRoomId);
+    const room = rooms.get(socket.data.activeRoomId);
     if (!room || room.game.mode !== 'luckywheel' || room.game.status !== 'active') return;
     const wd = room.game.wheelData;
     const seg = wd.segments[Math.floor(Math.random() * wd.segments.length)];
-    const spinner = store.users[activeUid];
+    const spinner = store.users[socket.data.activeUid];
     let bonus = 0;
     if (seg.includes('+50')) bonus = 50;
     if (seg.includes('+100')) bonus = 100;
@@ -857,24 +1000,24 @@ io.on('connection', (socket) => {
       persistStore();
       io.to(socket.id).emit('user:updated', getPublicUser(spinner));
     }
-    wd.lastSpin = { uid: activeUid, name: spinner?.name || activeUid, prize: seg };
+    wd.lastSpin = { uid: socket.data.activeUid, name: spinner?.name || socket.data.activeUid, prize: seg };
     room.game.status = 'ended';
     room.game.phase = 'ended';
-    room.game.winner = `🎡 ${spinner?.name || activeUid} jeete: ${seg}!`;
-    addSystemMessage(room, `🎡 Lucky Wheel landed on ${seg} for ${spinner?.name || activeUid}!`);
+    room.game.winner = `🎡 ${spinner?.name || socket.data.activeUid} jeete: ${seg}!`;
+    addSystemMessage(room, `🎡 Lucky Wheel landed on ${seg} for ${spinner?.name || socket.data.activeUid}!`);
     emitRoomState(room);
   });
 
   socket.on('disconnect', () => {
-    if (activeUid && onlineUids.has(activeUid)) {
-      const set = onlineUids.get(activeUid);
+    if (socket.data.activeUid && onlineUids.has(socket.data.activeUid)) {
+      const set = onlineUids.get(socket.data.activeUid);
       set.delete(socket.id);
-      if (set.size === 0) onlineUids.delete(activeUid);
+      if (set.size === 0) onlineUids.delete(socket.data.activeUid);
     }
-    if (activeRoomId && activeUid) {
-      const room = rooms.get(activeRoomId);
+    if (socket.data.activeRoomId && socket.data.activeUid) {
+      const room = rooms.get(socket.data.activeRoomId);
       if (room) {
-        removePlayerFromRoom(room, activeUid);
+        removePlayerFromRoom(room, socket.data.activeUid);
         emitRoomState(room);
       }
     }

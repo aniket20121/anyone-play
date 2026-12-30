@@ -37,6 +37,7 @@ export function createRoom({
   language = 'Hindi / English',
   tags = ['party', 'voice'],
   isPrivate = false,
+  isStarter = false,
   hostUser,
 }) {
   const roomId = String(store.nextRoomNumber++);
@@ -47,9 +48,10 @@ export function createRoom({
     roomId,
     title: String(title || `${GAME_MODES[validMode].label} #${roomId}`).trim().slice(0, 40),
     mode: validMode,
-    language,
-    tags: Array.isArray(tags) ? tags.slice(0, 5) : ['party'],
+    language: String(language || 'Hindi / English').slice(0, 40),
+    tags: Array.isArray(tags) ? tags.slice(0, 5).map((t) => String(t).slice(0, 24)) : ['party'],
     isPrivate: Boolean(isPrivate),
+    isStarter: Boolean(isStarter),
     hostUid: hostUser.uid,
     maxPlayers: GAME_MODES[validMode].maxPlayers,
     seats: Array.from({ length: 8 }, (_, index) => ({
@@ -271,6 +273,18 @@ export function getAllParticipantUids(room) {
   ];
 }
 
+export function addBotSpyClues(room) {
+  const spy = room.game.spyData;
+  if (!spy) return;
+  for (const b of room.bots) {
+    if (!spy.aliveUids.includes(b.uid) || spy.clues[b.uid]) continue;
+    const isSpy = b.uid === spy.spyUid;
+    spy.clues[b.uid] = isSpy
+      ? 'Ye cheez roz ke kaam ki hai, sabne dekhi hogi.'
+      : 'Ye cheez sabko pasand aati hai aur kaafi popular hai.';
+  }
+}
+
 export function startGame(room, io) {
   const uids = getAllParticipantUids(room);
   const modeCfg = GAME_MODES[room.mode];
@@ -281,6 +295,7 @@ export function startGame(room, io) {
     };
   }
 
+  if (room._botTimer) { clearInterval(room._botTimer); room._botTimer = null; }
   room.game = createInitialGameState(room.mode);
   room.game.status = 'active';
   room.game.round = 1;
@@ -309,12 +324,7 @@ export function startGame(room, io) {
     }
 
     // Bots automatically post subtle clues
-    for (const b of room.bots) {
-      const isSpy = b.uid === spyUid;
-      room.game.spyData.clues[b.uid] = isSpy
-        ? `Mera word "${spyWord[0]}..." se start hota hai aur daily use ka hai.`
-        : `Ye cheez sabko pasand aati hai aur kaafi popular hai.`;
-    }
+    addBotSpyClues(room);
 
     addSystemMessage(room, `🕵️ Who's the Spy shuru hua! Sab players apne secret word par clue dein.`);
   } else if (room.mode === 'draw') {
@@ -382,6 +392,56 @@ export function startGame(room, io) {
       });
     }
     addSystemMessage(room, `🛸 Space Werewolf shuru! Crewmates tasks complete karein, Impostors chhup kar vaar karein.`);
+
+    // Bots play too: bot crewmates do tasks, a bot impostor occasionally
+    // eliminates someone — otherwise bot games can never finish.
+    if (room.bots.length > 0) {
+      let tick = 0;
+      room._botTimer = setInterval(() => {
+        const ww = room.game.werewolfData;
+        if (room.game.mode !== 'werewolf' || room.game.status !== 'active' || !ww) {
+          clearInterval(room._botTimer); room._botTimer = null; return;
+        }
+        if (room.game.phase !== 'tasks') return;
+        tick += 1;
+        const botCrew = room.bots.filter(
+          (b) => ww.aliveUids.includes(b.uid) && !ww.impostorUids.includes(b.uid) && (ww.playerTasksDone[b.uid] || 0) < 3
+        );
+        if (botCrew.length > 0) {
+          const bot = botCrew[0];
+          ww.playerTasksDone[bot.uid] = (ww.playerTasksDone[bot.uid] || 0) + 1;
+          ww.tasksDone += 1;
+          if (ww.tasksDone >= ww.totalTasks) {
+            const crew = getAllParticipantUids(room).filter((u) => !ww.impostorUids.includes(u));
+            const reward = rewardWinners(crew);
+            room.game.status = 'ended';
+            room.game.phase = 'ended';
+            room.game.winner = `Crewmates ne saare tasks pure kiye! (+${reward} coins)`;
+            addSystemMessage(room, `🛸 Crewmates Jeet Gaye! Sabhi ship tasks complete!`);
+          }
+        }
+        const botImpostor = room.bots.find((b) => ww.aliveUids.includes(b.uid) && ww.impostorUids.includes(b.uid));
+        if (botImpostor && tick % 4 === 0 && room.game.status === 'active') {
+          const targets = ww.aliveUids.filter((u) => !ww.impostorUids.includes(u));
+          if (targets.length > 0) {
+            const victim = targets[Math.floor(Math.random() * targets.length)];
+            ww.aliveUids = ww.aliveUids.filter((u) => u !== victim);
+            ww.eliminated.push(victim);
+            addSystemMessage(room, `💀 Ek player ship me eliminate ho gaya! Emergency Meeting bulao!`);
+            const aliveImpostors = ww.aliveUids.filter((u) => ww.impostorUids.includes(u));
+            const aliveCrew = ww.aliveUids.filter((u) => !ww.impostorUids.includes(u));
+            if (aliveImpostors.length >= aliveCrew.length) {
+              const reward = rewardWinners(ww.impostorUids);
+              room.game.status = 'ended';
+              room.game.phase = 'ended';
+              room.game.winner = `Impostors Jeet Gaye! (+${reward} coins)`;
+            }
+          }
+        }
+        io.to(room.roomId).emit('room:state', serializeRoomPublic(room));
+      }, 4000);
+      if (room._botTimer.unref) room._botTimer.unref();
+    }
   } else if (room.mode === 'truthdare') {
     const targetUid = pickRandom(uids);
     room.game.phase = 'choose';
@@ -393,6 +453,14 @@ export function startGame(room, io) {
       dareSample: pickRandom(DARE_PROMPTS),
     };
     addSystemMessage(room, `🎯 Spin Wheel ruka ${targetUid} par! Truth ya Dare choose karo!`);
+    if (room.bots.some((b) => b.uid === targetUid)) {
+      // A bot cannot tap Truth/Dare — auto-pick so the game never hangs.
+      const td = room.game.truthDareData;
+      td.choice = Math.random() < 0.5 ? 'truth' : 'dare';
+      td.prompt = td.choice === 'dare' ? td.dareSample : td.truthSample;
+      room.game.phase = 'performing';
+      addSystemMessage(room, `🎯 ${targetUid} ne ${td.choice.toUpperCase()} chuna: "${td.prompt}"`);
+    }
   } else if (room.mode === 'wordchain') {
     const startWord = pickRandom(['PARTY', 'MUSIC', 'GAMES', 'FRIEND', 'ROCKET']);
     room.game.phase = 'playing';

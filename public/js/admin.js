@@ -14,7 +14,8 @@ function escapeHtml(str) {
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
 }
 
 async function adminApi(path, options = {}) {
@@ -59,14 +60,14 @@ function renderDashboard(data) {
   const targetSelect = document.getElementById('admin-target-uid');
   const prevTarget = targetSelect.value;
   targetSelect.innerHTML = data.users
-    .map((u) => `<option value="${u.uid}">${u.avatar} ${escapeHtml(u.name)} (${u.uid}) — 🪙 ${u.coins}</option>`)
+    .map((u) => `<option value="${escapeHtml(u.uid)}">${escapeHtml(u.avatar)} ${escapeHtml(u.name)} (${escapeHtml(u.uid)}) — 🪙 ${u.coins}</option>`)
     .join('');
   if (prevTarget && data.users.some((u) => u.uid === prevTarget)) targetSelect.value = prevTarget;
 
   const giftSelect = document.getElementById('admin-send-gift-id');
   const prevGift = giftSelect.value;
   giftSelect.innerHTML = data.gifts
-    .map((g) => `<option value="${g.id}">${g.icon} ${escapeHtml(g.name)} (🪙 ${g.cost})</option>`)
+    .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.icon)} ${escapeHtml(g.name)} (🪙 ${g.cost})</option>`)
     .join('');
   if (prevGift && data.gifts.some((g) => g.id === prevGift)) giftSelect.value = prevGift;
 
@@ -80,7 +81,7 @@ function renderDashboard(data) {
             <td class="muted">${new Date(g.ts).toLocaleTimeString()}</td>
             <td>${escapeHtml(g.fromName)} <span class="muted">(${g.fromUid})</span></td>
             <td>${escapeHtml(g.toName)} <span class="muted">(${g.toUid})</span></td>
-            <td>${g.giftIcon} ${escapeHtml(g.giftName)}</td>
+            <td>${escapeHtml(g.giftIcon)} ${escapeHtml(g.giftName)}</td>
             <td>x${g.qty || 1}</td>
             <td>🪙 ${g.cost}</td>
             <td>#${g.roomId}</td>
@@ -94,10 +95,10 @@ function renderDashboard(data) {
     .map(
       (g) => `<div class="kpi-card row" style="justify-content:space-between;">
         <div>
-          <strong>${g.icon} ${escapeHtml(g.name)}</strong>
+          <strong>${escapeHtml(g.icon)} ${escapeHtml(g.name)}</strong>
           <div class="muted">${(g.tier || 'normal').toUpperCase()} • 🪙 ${g.cost} → 💎 ${g.diamonds}</div>
         </div>
-        <button class="btn tiny danger" data-del-gift="${g.id}">Delete</button>
+        <button class="btn tiny danger" data-del-gift="${escapeHtml(g.id)}">Delete</button>
       </div>`
     )
     .join('');
@@ -215,7 +216,7 @@ function renderUsersTable() {
     .map(
       (u) => `<tr>
         <td><strong>${u.uid}</strong></td>
-        <td>${u.avatar} ${escapeHtml(u.name)}</td>
+        <td>${escapeHtml(u.avatar)} ${escapeHtml(u.name)}</td>
         <td><strong>Lv.${u.level || 1}</strong></td>
         <td><span class="badge ${u.isOnline ? 'online' : 'offline'}">${u.isOnline ? '● Online' : 'Offline'}</span></td>
         <td>🪙 ${u.coins}</td>
@@ -363,5 +364,7 @@ document.getElementById('btn-save-admin-settings').onclick = async () => {
 
 if (adminToken) loadOverview();
 setInterval(() => {
-  if (adminToken) loadOverview();
+  const el = document.activeElement;
+  const typing = el && ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName);
+  if (adminToken && !typing) loadOverview();
 }, 5000);

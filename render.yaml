@@ -13,3 +13,5 @@ services:
         generateValue: true
       - key: OWNER_USERNAME
         value: admin
+      - key: OWNER_ADMIN_KEY
+        sync: false
