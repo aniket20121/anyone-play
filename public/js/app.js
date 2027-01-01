@@ -284,6 +284,7 @@ function renderRoom() {
   document.getElementById('room-meta').textContent = `ID: ${room.roomId} • ${room.participants.length} online${room.raisedHands?.length ? ` • ✋ ${room.raisedHands.length}` : ''}`;
 
   document.getElementById('btn-start-game').classList.toggle('hidden', !isHost);
+  document.getElementById('game-switch-select').classList.toggle('hidden', !isHost);
   document.getElementById('btn-add-bot').classList.toggle('hidden', !isHost);
   const moodSel = document.getElementById('room-mood-select');
   moodSel.classList.toggle('hidden', !isHost);
@@ -1050,6 +1051,10 @@ function bindEvents() {
 
   document.getElementById('btn-leave-room').onclick = leaveRoom;
   document.getElementById('btn-start-game').onclick = () => socket.emit('game:start');
+  document.getElementById('game-switch-select').onchange = (ev) => {
+    if (ev.target.value) socket.emit('game:switch', { mode: ev.target.value });
+    ev.target.value = '';
+  };
   document.getElementById('btn-add-bot').onclick = () => socket.emit('room:add-bot');
   document.getElementById('btn-mic-toggle').onclick = toggleMic;
   const pttBtn = document.getElementById('btn-ptt');

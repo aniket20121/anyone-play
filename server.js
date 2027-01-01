@@ -14,6 +14,8 @@ import {
   rewardWinners,
   getAllParticipantUids,
   addBotSpyClues,
+  nameOf,
+  switchGameMode,
 } from './src/games/engine.js';
 import { createApiRouter } from './src/routes/api.js';
 import { verifySessionToken } from './src/auth.js';
@@ -392,7 +394,7 @@ io.on('connection', (socket) => {
       socket.data.activeUid !== room.game.drawData.drawerUid
     ) {
       const targetWord = room.game.drawData.word.toLowerCase();
-      if (cleanText.toLowerCase() === targetWord) {
+      if (cleanText.toLowerCase().replace(/\s+/g, ' ') === targetWord.replace(/\s+/g, ' ')) {
         if (!room.game.drawData.guessedUids.includes(socket.data.activeUid)) {
           room.game.drawData.guessedUids.push(socket.data.activeUid);
           room.game.drawData.scores[socket.data.activeUid] = (room.game.drawData.scores[socket.data.activeUid] || 0) + 100;
@@ -412,7 +414,10 @@ io.on('connection', (socket) => {
 
     // Check Emoji Quiz auto-match
     if (room.game.mode === 'emojiquiz' && room.game.status === 'active' && room.game.emojiQuizData) {
-      if (cleanText.toLowerCase() === room.game.emojiQuizData.answer.toLowerCase()) {
+      const norm = (t) => String(t).toLowerCase().trim().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
+      const synonyms = { film: 'movie', gana: 'song', gaana: 'song', pyaar: 'love', pyar: 'love', dost: 'friend', khana: 'food', barsaat: 'rain', barish: 'rain' };
+      const guess = norm(cleanText); const answer = norm(room.game.emojiQuizData.answer);
+      if (guess === answer || synonyms[guess] === answer || guess.replace(/ /g, '') === answer.replace(/ /g, '')) {
         const reward = rewardWinners([socket.data.activeUid]);
         room.game.status = 'ended';
         room.game.phase = 'ended';
@@ -582,6 +587,15 @@ io.on('connection', (socket) => {
     emitRoomState(room);
   });
 
+  // Host switches game inside the same room (no room-hopping)
+  socket.on('game:switch', (payload = {}) => {
+    const room = rooms.get(socket.data.activeRoomId);
+    if (!room || socket.data.activeUid !== room.hostUid) return;
+    const result = switchGameMode(room, String(payload?.mode || ''));
+    if (!result.ok) { socket.emit('error:toast', result.error); return; }
+    emitRoomState(room);
+  });
+
   // Draw & Guess strokes
   socket.on('draw:stroke', (stroke) => {
     const room = rooms.get(socket.data.activeRoomId);
@@ -661,7 +675,7 @@ io.on('connection', (socket) => {
         spy.clues = {};
         spy.votes = {};
         addBotSpyClues(room);
-        addSystemMessage(room, `❌ ${ejectedUid} Spy nahi tha! Agla round shuru.`);
+        addSystemMessage(room, `❌ ${nameOf(room, ejectedUid)} Spy nahi tha! Agla round shuru.`);
       }
     }
     emitRoomState(room);
@@ -821,7 +835,7 @@ io.on('connection', (socket) => {
       } else {
         room.game.phase = 'tasks';
         ww.votes = {};
-        addSystemMessage(room, `🚀 ${ejectedUid} eject hua! Game jaari hai.`);
+        addSystemMessage(room, `🚀 ${nameOf(room, ejectedUid)} eject hua! Game jaari hai.`);
       }
     }
     emitRoomState(room);
@@ -837,7 +851,7 @@ io.on('connection', (socket) => {
     td.choice = choice === 'dare' ? 'dare' : 'truth';
     td.prompt = td.choice === 'dare' ? td.dareSample : td.truthSample;
     room.game.phase = 'performing';
-    addSystemMessage(room, `🎯 ${socket.data.activeUid} ne ${td.choice.toUpperCase()} chuna: "${td.prompt}"`);
+    addSystemMessage(room, `🎯 ${nameOf(room, socket.data.activeUid)} ne ${td.choice.toUpperCase()} chuna: "${td.prompt}"`);
     emitRoomState(room);
   });
 
@@ -850,7 +864,7 @@ io.on('connection', (socket) => {
     const td = room.game.truthDareData;
     if (passed) {
       const reward = rewardWinners([td.targetUid]);
-      room.game.winner = `${td.targetUid} ne challenge poora kiya! (+${reward} coins)`;
+      room.game.winner = `${nameOf(room, td.targetUid)} ne challenge poora kiya! (+${reward} coins)`;
     } else {
       room.game.winner = 'Challenge skip hua — next spin!';
     }
@@ -891,8 +905,8 @@ io.on('connection', (socket) => {
         const reward = rewardWinners([uid]);
         room.game.status = 'ended';
         room.game.phase = 'ended';
-        room.game.winner = `${uid} Word Chain Champion! (+${reward} coins)`;
-        addSystemMessage(room, `🔤 ${uid} ne 3 words pure karke game jeet liya!`);
+        room.game.winner = `${nameOf(room, uid)} Word Chain Champion! (+${reward} coins)`;
+        addSystemMessage(room, `🔤 ${nameOf(room, uid)} ne 3 words pure karke game jeet liya!`);
         return true;
       }
       wc.turnIndex = (wc.turnIndex + 1) % wc.turnOrder.length;
@@ -902,7 +916,7 @@ io.on('connection', (socket) => {
     };
 
     const ended = advanceWordChain(socket.data.activeUid, clean);
-    addSystemMessage(room, `🔤 ${socket.data.activeUid}: "${clean}" → Next letter: "${wc.requiredLetter}"`);
+    addSystemMessage(room, `🔤 ${nameOf(room, socket.data.activeUid)}: "${clean}" → Next letter: "${wc.requiredLetter}"`);
 
     // Auto-play if next player is a Bot
     const botWords = {
@@ -918,7 +932,7 @@ io.on('connection', (socket) => {
         ? botWords[wc.requiredLetter]
         : `${wc.requiredLetter}X${Math.floor(Math.random() * 9) + 1}`.replace(/[0-9]/g, 'A');
       const botWon = advanceWordChain(botUid, pick);
-      addSystemMessage(room, `🤖 ${botUid}: "${pick}"`);
+      addSystemMessage(room, `🤖 ${nameOf(room, botUid)}: "${pick}"`);
       if (botWon) break;
     }
 
@@ -936,20 +950,20 @@ io.on('connection', (socket) => {
       const roll = Math.floor(Math.random() * 6) + 1;
       ld.lastRoll = { uid, roll };
       ld.positions[uid] = Math.min(ld.goal, (ld.positions[uid] || 0) + roll);
-      addSystemMessage(room, `🎲 ${ld.tokens[uid]} ${uid} rolled ${roll} → Step ${ld.positions[uid]}/${ld.goal}`);
+      addSystemMessage(room, `🎲 ${ld.tokens[uid]} ${nameOf(room, uid)} rolled ${roll} → Step ${ld.positions[uid]}/${ld.goal}`);
 
       if (ld.positions[uid] >= ld.goal) {
         const reward = rewardWinners([uid]);
         room.game.status = 'ended';
         room.game.phase = 'ended';
-        room.game.winner = `${ld.tokens[uid]} ${uid} Ludo Jeet Gaya! (+${reward} coins)`;
+        room.game.winner = `${ld.tokens[uid]} ${nameOf(room, uid)} Ludo Jeet Gaya! (+${reward} coins)`;
         return true;
       }
       if (roll !== 6) {
         ld.turnIndex = (ld.turnIndex + 1) % ld.turnOrder.length;
         ld.turnUid = ld.turnOrder[ld.turnIndex];
       } else {
-        addSystemMessage(room, `🔥 6 aaya! ${uid} ko bonus roll mila!`);
+        addSystemMessage(room, `🔥 6 aaya! ${nameOf(room, uid)} ko bonus roll mila!`);
       }
       return false;
     };
@@ -981,7 +995,7 @@ io.on('connection', (socket) => {
       const reward = rewardWinners(bd.pairUids);
       room.game.status = 'ended';
       room.game.phase = 'ended';
-      room.game.winner = `💖 ${u1} & ${u2} Vibe Match: ${pct}%! (+${reward} coins)`;
+      room.game.winner = `💖 ${nameOf(room, u1)} & ${nameOf(room, u2)} Vibe Match: ${pct}%! (+${reward} coins)`;
       addSystemMessage(room, `💖 Bestie Compatibility: ${pct}% match!`);
     }
     emitRoomState(room);

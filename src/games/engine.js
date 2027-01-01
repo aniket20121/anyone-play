@@ -53,7 +53,7 @@ export function createRoom({
     isPrivate: Boolean(isPrivate),
     isStarter: Boolean(isStarter),
     hostUid: hostUser.uid,
-    maxPlayers: GAME_MODES[validMode].maxPlayers,
+    maxPlayers: 12, // room capacity; game-specific caps (e.g. Ludo 4) handled by spectator logic
     seats: Array.from({ length: 8 }, (_, index) => ({
       index,
       uid: null,
@@ -273,6 +273,21 @@ export function getAllParticipantUids(room) {
   ];
 }
 
+export function nameOf(room, uid) {
+  return room.players.get(uid)?.name || room.bots.find((b) => b.uid === uid)?.name || store.users[uid]?.name || uid;
+}
+
+// Host switches the game inside the same room: everyone stays, game state resets cleanly.
+export function switchGameMode(room, mode) {
+  if (!GAME_MODES[mode]) return { ok: false, error: 'Ye game maujood nahi hai.' };
+  if (room._botTimer) { clearInterval(room._botTimer); room._botTimer = null; }
+  room.mode = mode;
+  room.maxPlayers = 12; // keep room capacity so spectators stay in room
+  room.game = createInitialGameState(mode);
+  addSystemMessage(room, `🔀 Host ne game badal diya: ${GAME_MODES[mode].icon} ${GAME_MODES[mode].label} — sab isi room me rahenge, "Start Game" dabao!`);
+  return { ok: true };
+}
+
 export function addBotSpyClues(room) {
   const spy = room.game.spyData;
   if (!spy) return;
@@ -328,7 +343,9 @@ export function startGame(room, io) {
 
     addSystemMessage(room, `🕵️ Who's the Spy shuru hua! Sab players apne secret word par clue dein.`);
   } else if (room.mode === 'draw') {
-    const drawerUid = uids[0];
+    const lastIdx = uids.indexOf(room._lastDrawerUid);
+    const drawerUid = uids[(lastIdx + 1) % uids.length];
+    room._lastDrawerUid = drawerUid;
     const word = pickRandom(DRAW_WORDS);
     room.game.phase = 'drawing';
     room.game.drawData = {
@@ -346,7 +363,7 @@ export function startGame(room, io) {
         hint: 'Canvas par ye word draw karo!',
       });
     }
-    addSystemMessage(room, `🎨 Draw & Guess shuru hua! Drawer ki drawing guess karo.`);
+    addSystemMessage(room, `🎨 Draw & Guess shuru hua! Drawer: ${nameOf(room, drawerUid)} — drawing guess karo.`);
   } else if (room.mode === 'micgrab') {
     const prompt = pickRandom(MIC_GRAB_PROMPTS);
     room.game.phase = 'race';
@@ -452,14 +469,14 @@ export function startGame(room, io) {
       truthSample: pickRandom(TRUTH_PROMPTS),
       dareSample: pickRandom(DARE_PROMPTS),
     };
-    addSystemMessage(room, `🎯 Spin Wheel ruka ${targetUid} par! Truth ya Dare choose karo!`);
+    addSystemMessage(room, `🎯 Spin Wheel ruka ${nameOf(room, targetUid)} par! Truth ya Dare choose karo!`);
     if (room.bots.some((b) => b.uid === targetUid)) {
       // A bot cannot tap Truth/Dare — auto-pick so the game never hangs.
       const td = room.game.truthDareData;
       td.choice = Math.random() < 0.5 ? 'truth' : 'dare';
       td.prompt = td.choice === 'dare' ? td.dareSample : td.truthSample;
       room.game.phase = 'performing';
-      addSystemMessage(room, `🎯 ${targetUid} ne ${td.choice.toUpperCase()} chuna: "${td.prompt}"`);
+      addSystemMessage(room, `🎯 ${nameOf(room, targetUid)} ne ${td.choice.toUpperCase()} chuna: "${td.prompt}"`);
     }
   } else if (room.mode === 'wordchain') {
     const startWord = pickRandom(['PARTY', 'MUSIC', 'GAMES', 'FRIEND', 'ROCKET']);
@@ -479,6 +496,7 @@ export function startGame(room, io) {
     const tokens = ['🔴', '🔵', '🟢', '🟡'];
     room.game.phase = 'rolling';
     room.game.ludoData = {
+      spectatorUids: uids.slice(4),
       turnOrder: activeUids,
       turnIndex: 0,
       turnUid: activeUids[0],
@@ -487,14 +505,17 @@ export function startGame(room, io) {
       goal: 20,
       lastRoll: null,
     };
-    addSystemMessage(room, `🎲 Quick Ludo shuru! ${activeUids[0]} ki baari hai — Dice roll karein (Goal: 20)!`);
+    addSystemMessage(room, `🎲 Quick Ludo shuru! ${nameOf(room, activeUids[0])} ki baari hai — Dice roll karein (Goal: 20)!`);
+    if (uids.length > 4) addSystemMessage(room, `👀 ${uids.slice(4).map((u) => nameOf(room, u)).join(', ')} spectator hain — Ludo 4 players ka hai, aap dekh sakte hain, agle round me chance milega!`);
   } else if (room.mode === 'emojiquiz') {
     const q = pickRandom(EMOJI_QUIZ_BANK);
     room.game.phase = 'guessing';
     room.game.emojiQuizData = { emojis: q.emojis, answer: q.answer, hint: q.hint };
     addSystemMessage(room, `🎬 Emoji Quiz: ${q.emojis} (Hint: ${q.hint}) — Chat me sahi jawab likho!`);
   } else if (room.mode === 'bestie') {
-    const pair = uids.slice(0, 2);
+    const offset = (room._bestieOffset || 0) % uids.length;
+    const pair = [uids[offset], uids[(offset + 1) % uids.length]];
+    room._bestieOffset = offset + 2;
     room.game.phase = 'answering';
     room.game.bestieData = {
       pairUids: pair,
@@ -509,7 +530,8 @@ export function startGame(room, io) {
         }
       }
     }
-    addSystemMessage(room, `💖 Bestie Vibe Match shuru! ${pair.join(' & ')} 3 fun sawalon ke jawab dein!`);
+    addSystemMessage(room, `💖 Bestie Vibe Match shuru! ${pair.map((u) => nameOf(room, u)).join(' & ')} 3 fun sawalon ke jawab dein!`);
+    if (uids.length > 2) addSystemMessage(room, `⏳ Baaki players wait karein — agle round me pair badal jayega, sabko chance milega!`);
   } else if (room.mode === 'luckywheel') {
     room.game.phase = 'ready';
     room.game.wheelData = {

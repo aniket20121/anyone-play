@@ -209,14 +209,14 @@ function renderUsersTable() {
   const q = document.getElementById('admin-user-search').value.trim().toLowerCase();
   const tbody = document.getElementById('admin-users-tbody');
   const filtered = cachedOverview.users.filter(
-    (u) => !q || u.uid.toLowerCase().includes(q) || u.name.toLowerCase().includes(q)
+    (u) => !q || u.uid.toLowerCase().includes(q) || u.name.toLowerCase().includes(q) || (u.username || '').toLowerCase().includes(q)
   );
 
   tbody.innerHTML = filtered
     .map(
       (u) => `<tr>
         <td><strong>${u.uid}</strong></td>
-        <td>${escapeHtml(u.avatar)} ${escapeHtml(u.name)}</td>
+        <td>${escapeHtml(u.avatar)} ${escapeHtml(u.name)}${u.username ? `<div class="muted">@${escapeHtml(u.username)}</div>` : ''}</td>
         <td><strong>Lv.${u.level || 1}</strong></td>
         <td><span class="badge ${u.isOnline ? 'online' : 'offline'}">${u.isOnline ? '● Online' : 'Offline'}</span></td>
         <td>🪙 ${u.coins}</td>

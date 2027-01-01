@@ -2,6 +2,22 @@
 let drawStrokes = [];
 let drawRoundKey = '';
 
+
+const HOW_TO_PLAY = {
+  voice: 'Mic seat lo, baatein karo, gift bhejo. Host upar 🔀 se kabhi bhi game badal sakta hai.',
+  spy: 'Sabko secret word milega, ek Spy ko alag word. Clue do, phir vote karke Spy pakdo!',
+  draw: 'Drawer canvas par word banayega, baaki chat me guess karein. Har round drawer badalta hai.',
+  micgrab: 'Prompt word dekh kar sabse pehle Mic Grab dabao aur gaana sunao, audience vote karegi.',
+  werewolf: 'Crewmates tasks pure karein, Impostor chhup kar eliminate kare. Meeting me vote karke eject karo.',
+  truthdare: 'Wheel jispar ruke wo Truth ya Dare chune, host pass/fail decide karega.',
+  wordchain: 'Pichhle word ke last letter se naya English word likho. 3 words = champion!',
+  ludo: 'Dice roll karke 20 steps pehle pure karo. 6 aane par bonus roll. 4 se zyada players spectator rahenge.',
+  emojiquiz: 'Emoji dekh kar chat me sahi word likho — spelling thodi idhar-udhar chalegi!',
+  bestie: 'Pair ke dono players 3 sawalon ke jawab dein, match % niklega. Har round pair badalta hai.',
+  luckywheel: 'Spin dabao, jo prize aaye wo tumhara!',
+};
+const helpHtml = (mode) => `<details style="margin-top:8px;"><summary class="muted" style="cursor:pointer;">❓ Kaise khelein?</summary><div class="muted" style="margin-top:4px;">${HOW_TO_PLAY[mode] || ''}</div></details>`;
+
 export function renderGameBoard({
   container,
   room,
@@ -29,6 +45,7 @@ export function renderGameBoard({
           <div class="muted">${room.participants.length} player(s) in room • Host start kar sakte hain</div>
         </div>
       </div>
+      ${helpHtml(game.mode)}
     `;
     return;
   }
@@ -37,8 +54,9 @@ export function renderGameBoard({
     container.innerHTML = `
       <div class="secret-pill">
         <strong>🏆 ${escapeHtml(game.winner)}</strong>
-        <div class="muted" style="margin-top:4px;">Host "Start Game" dabakar naya round shuru kar sakte hain.</div>
+        <div class="muted" style="margin-top:4px;">Host "Start Game" dabakar naya round, ya 🔀 Game badlo se dusra game isi room me shuru kar sakte hain.</div>
       </div>
+      ${helpHtml(game.mode)}
     `;
     return;
   }
@@ -393,9 +411,12 @@ export function renderGameBoard({
     container.innerHTML = `
       <div class="secret-pill">🎲 Turn: <strong>${ld.tokens[ld.turnUid]} ${escapeHtml(nameOf(ld.turnUid))}</strong>${ld.lastRoll ? ` • Last Roll: <strong>${ld.lastRoll.roll}</strong>` : ''}</div>
       ${tracksHtml}
-      ${isMyTurn
+      ${(ld.spectatorUids || []).includes(currentUser.uid)
+        ? '<div class="secret-pill">👀 Aap spectator hain — Ludo 4 players ka hai. Match dekho, agle round me chance milega!</div>'
+        : isMyTurn
         ? `<button id="btn-ludo-roll" class="btn accent full-width" style="margin-top:6px;">🎲 Roll Dice</button>`
         : '<div class="muted">Doosre player ke dice roll ka wait karein...</div>'}
+      ${(ld.spectatorUids || []).length ? `<div class="muted">👀 Spectators: ${ld.spectatorUids.map((u) => escapeHtml(nameOf(u))).join(', ')}</div>` : ''}
     `;
     const rollBtn = container.querySelector('#btn-ludo-roll');
     if (rollBtn) rollBtn.onclick = () => socket.emit('game:ludo:roll');
@@ -422,8 +443,8 @@ export function renderGameBoard({
 
     if (!isPair || answered) {
       container.innerHTML = `
-        <div class="secret-pill">💖 Bestie Match: <strong>${bd.pairUids.map(nameOf).join(' & ')}</strong></div>
-        <div class="muted">${answered ? 'Aapne jawab de diye! Doosre player ka wait ho raha hai...' : 'Players apni compatibility test kar rahe hain!'}</div>
+        <div class="secret-pill">💖 Bestie Match: <strong>${bd.pairUids.map((u) => escapeHtml(nameOf(u))).join(' & ')}</strong></div>
+        <div class="muted">${answered ? 'Aapne jawab de diye! Doosre player ka wait ho raha hai...' : '⏳ Aap is round me wait kar rahe hain — agle round me pair badlega, aapki baari aayegi!'}</div>
       `;
       return;
     }
