@@ -82,6 +82,65 @@ function escapeHtml(str) {
     .replaceAll("'", '&#39;');
 }
 
+
+// Growth: share / invite helpers (Web Share API + clipboard fallback)
+function inviteText(roomId) {
+  const link = roomId ? `${window.location.origin}/?room=${roomId}` : `${window.location.origin}/`;
+  const code = state.user?.uid ? `\nMera Invite Code: ${state.user.uid}` : '';
+  const roomLine = roomId ? `\nMere room (#${roomId}) me seedha join karo 👇` : '\nAccount banao aur room join karo 👇';
+  return { title: 'Anyone Play — Voice Party & 10 Mini-Games',
+    text: `🎧 Anyone Play par aao — doston ke saath live voice rooms me 10 mini-games khelo!${roomLine}${code}`,
+    url: link };
+}
+async function shareInvite(roomId) {
+  const data = inviteText(roomId);
+  if (navigator.share) {
+    try { await navigator.share(data); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  await copyText(`${data.text}\n${data.url}`, roomId ? `Invite link copied! Room #${roomId}` : 'Invite message copied! Doston ko bhej do 📤');
+}
+async function copyText(text, toastMsg) {
+  try { await navigator.clipboard.writeText(text); showToast(toastMsg); }
+  catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); showToast(toastMsg); }
+    catch { showToast(text); }
+    ta.remove();
+  }
+}
+// PWA install hint
+let deferredInstallPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (!localStorage.getItem('anyone_play_install_dismissed')) {
+    document.getElementById('btn-install-app')?.classList.remove('hidden');
+  }
+});
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  document.getElementById('btn-install-app')?.classList.add('hidden');
+  showToast('🎉 Anyone Play install ho gaya!');
+});
+function bindGrowth() {
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  on('btn-share-game', () => shareInvite(state.currentRoom?.roomId));
+  on('btn-share-game-gate', () => shareInvite(new URLSearchParams(window.location.search).get('room')));
+  on('btn-copy-invite', () => { const d = inviteText(state.currentRoom?.roomId); copyText(`${d.text}\n${d.url}`, 'Invite message copied! 📋'); });
+  on('btn-copy-invite-code', () => { if (state.user?.uid) copyText(state.user.uid, `Invite Code copied: ${state.user.uid}`); });
+  on('btn-install-app', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+    if (choice && choice.outcome !== 'accepted') localStorage.setItem('anyone_play_install_dismissed', '1');
+    deferredInstallPrompt = null;
+    document.getElementById('btn-install-app')?.classList.add('hidden');
+  });
+}
+
 // Login gate: the game opens only for a registered, logged-in account.
 let gateMode = 'login';
 let gameStarted = false;
@@ -145,6 +204,7 @@ function bindGate() {
 
 async function init() {
   bindGate();
+  bindGrowth();
   if (!state.token) return; // login gate stays up
   try {
     const res = await api('/auth/session', { method: 'POST', body: {} });
@@ -194,6 +254,7 @@ function syncHeader() {
   const lvl = state.user.level || 1;
   const titleStr = state.user.titleBadge ? ` • ${state.user.titleBadge}` : '';
   document.getElementById('app-title').textContent = state.settings?.appName || 'Anyone Play';
+  const ic=document.getElementById('my-invite-code'); if(ic) ic.textContent=state.user.uid;
   document.getElementById('header-uid').textContent = `${state.user.avatar} ${state.user.name} • Lv.${lvl}${titleStr}`;
   document.getElementById('header-coins').textContent = state.user.coins;
   document.getElementById('header-diamonds').textContent = state.user.diamonds;
@@ -963,15 +1024,9 @@ function bindEvents() {
     document.getElementById('btn-toggle-theme').textContent = isMid ? '🌙' : '🌸';
   };
 
-  document.getElementById('btn-share-room').onclick = async () => {
+  document.getElementById('btn-share-room').onclick = () => {
     if (!state.currentRoom) return;
-    const shareUrl = `${window.location.origin}/?room=${state.currentRoom.roomId}`;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast(`Invite link copied! Room #${state.currentRoom.roomId}`);
-    } catch {
-      showToast(`Room ID: ${state.currentRoom.roomId}`);
-    }
+    shareInvite(state.currentRoom.roomId);
   };
   document.getElementById('btn-raise-hand').onclick = () => socket.emit('room:raise-hand');
   document.getElementById('room-mood-select').onchange = (e) => socket.emit('room:theme', { mood: e.target.value });

@@ -905,3 +905,19 @@ body::after{content:"♪   ♫      ♪        ♫   ♪      ♫        ♪   �
 .app-shell>*{position:relative;z-index:1}
 @media (prefers-reduced-motion:reduce){.login-gate::before,.app-shell::before{animation:none!important}}
 .login-gate{overflow:hidden}
+
+/* GROWTH: invite/share, gate features, install hint */
+.gate-features{list-style:none;margin:14px 0 10px;padding:12px 14px;text-align:left;
+  border:1px solid rgba(201,162,75,.4);border-radius:14px;background:rgba(201,162,75,.06)}
+.gate-features li{padding:4px 0;font-size:.92rem;color:var(--text,#f5eedc)}
+#btn-share-game-gate{margin-top:4px}
+.invite-card{margin:12px 0;padding:16px;border:1px solid rgba(201,162,75,.55);
+  background:linear-gradient(135deg,rgba(201,162,75,.14),rgba(0,0,0,.15));animation:danceHero 5s ease-in-out infinite}
+.invite-head{font-family:"Playfair Display",serif;font-size:1.15rem;font-weight:700;color:#e6c87a;margin-bottom:6px}
+.invite-msg{margin:0 0 12px;line-height:1.45}
+.invite-actions{display:flex;gap:10px;flex-wrap:wrap}
+.invite-actions .btn{flex:1;min-height:48px}
+.invite-code-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.invite-code-row strong{color:#e6c87a;letter-spacing:.06em;font-size:1.05rem}
+#btn-install-app{margin-top:12px;min-height:48px}
+@media (prefers-reduced-motion:reduce){.invite-card{animation:none!important}}

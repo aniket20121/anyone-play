@@ -5,6 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Anyone Play — Voice Party & Mini-Games</title>
   <meta name="theme-color" content="#101210" />
+  <meta name="description" content="Anyone Play — doston ke saath live voice rooms me 10 mini-games khelo! Account banao, room join karo, party shuru karo." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Anyone Play" />
+  <meta property="og:title" content="Anyone Play — Voice Party & 10 Mini-Games" />
+  <meta property="og:description" content="🎧 Doston ke saath live voice rooms me khelo — Who's the Spy, Ludo, Draw & Guess aur 7 aur games. Link kholo, account banao, party shuru!" />
+  <meta property="og:url" content="https://anyone-play.onrender.com/" />
+  <meta property="og:image" content="https://anyone-play.onrender.com/share.svg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Anyone Play — Voice Party & 10 Mini-Games" />
+  <meta name="twitter:description" content="🎧 Doston ke saath live voice rooms me 10 mini-games khelo. Account banao, room join karo, party shuru!" />
+  <meta name="twitter:image" content="https://anyone-play.onrender.com/share.svg" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Inter:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -47,6 +61,12 @@
         <p id="gate-error" class="gate-error hidden" role="alert"></p>
         <button id="gate-submit" class="btn primary full-width" type="submit">Login karke Game Kholo</button>
       </form>
+      <ul class="gate-features">
+        <li>🎮 10 mini-games — Spy, Ludo, Draw &amp; Guess aur bhi</li>
+        <li>🎙️ Live voice rooms — doston se baatein karte hue khelo</li>
+        <li>👥 Doston ko invite karo, apna room banao</li>
+      </ul>
+      <button id="btn-share-game-gate" class="btn secondary full-width" type="button">📤 Doston ko Share Karo</button>
       <p class="muted gate-note" id="gate-note">Account hai to login karein. Naye player ho to Create Account se apni ID banayein.</p>
     </div>
   </div>
@@ -78,6 +98,21 @@
             <div class="muted">Talk live, spin, vibe &amp; level up with friends!</div>
           </div>
           <button id="btn-open-leaderboards" class="btn tiny accent">🏆 Ranks</button>
+        </div>
+
+        <div class="card invite-card">
+          <div class="invite-head">👥 Doston ko bulao, party badi karo!</div>
+          <p class="muted invite-msg" id="invite-msg-preview">🎧 Anyone Play par aao — doston ke saath live voice rooms me 10 mini-games khelo! Account banao aur room join karo 👇</p>
+          <div class="invite-actions">
+            <button id="btn-share-game" class="btn primary" type="button">📤 Share / Invite Karo</button>
+            <button id="btn-copy-invite" class="btn secondary" type="button">📋 Message Copy Karo</button>
+          </div>
+          <div class="invite-code-row">
+            <span class="muted">Mera Invite Code (AP ID):</span>
+            <strong id="my-invite-code">AP-....</strong>
+            <button id="btn-copy-invite-code" class="btn tiny secondary" type="button">Copy</button>
+          </div>
+          <button id="btn-install-app" class="btn accent full-width hidden" type="button">📱 App jaisa Install Karo</button>
         </div>
 
         <div class="search-row">
@@ -172,6 +207,21 @@
 
       <!-- TAB: SOCIAL / SEARCH UID -->
       <section id="tab-social" class="tab-panel">
+        <div class="card invite-card">
+          <div class="invite-head">👥 Doston ko bulao, party badi karo!</div>
+          <p class="muted invite-msg" id="invite-msg-preview">🎧 Anyone Play par aao — doston ke saath live voice rooms me 10 mini-games khelo! Account banao aur room join karo 👇</p>
+          <div class="invite-actions">
+            <button id="btn-share-game" class="btn primary" type="button">📤 Share / Invite Karo</button>
+            <button id="btn-copy-invite" class="btn secondary" type="button">📋 Message Copy Karo</button>
+          </div>
+          <div class="invite-code-row">
+            <span class="muted">Mera Invite Code (AP ID):</span>
+            <strong id="my-invite-code">AP-....</strong>
+            <button id="btn-copy-invite-code" class="btn tiny secondary" type="button">Copy</button>
+          </div>
+          <button id="btn-install-app" class="btn accent full-width hidden" type="button">📱 App jaisa Install Karo</button>
+        </div>
+
         <div class="search-row">
           <input id="user-search-input" type="search" placeholder="Search User UID (AP-1001) or name..." />
           <button id="btn-search-users" class="btn secondary">Search</button>
@@ -497,6 +547,21 @@
           <button id="btn-dm-invite-room" class="btn tiny accent hidden">🎙️ Invite to Room</button>
         </div>
         <div id="dm-messages-box" class="stack-list" style="min-height:180px;max-height:260px;overflow-y:auto;"></div>
+        <div class="card invite-card">
+          <div class="invite-head">👥 Doston ko bulao, party badi karo!</div>
+          <p class="muted invite-msg" id="invite-msg-preview">🎧 Anyone Play par aao — doston ke saath live voice rooms me 10 mini-games khelo! Account banao aur room join karo 👇</p>
+          <div class="invite-actions">
+            <button id="btn-share-game" class="btn primary" type="button">📤 Share / Invite Karo</button>
+            <button id="btn-copy-invite" class="btn secondary" type="button">📋 Message Copy Karo</button>
+          </div>
+          <div class="invite-code-row">
+            <span class="muted">Mera Invite Code (AP ID):</span>
+            <strong id="my-invite-code">AP-....</strong>
+            <button id="btn-copy-invite-code" class="btn tiny secondary" type="button">Copy</button>
+          </div>
+          <button id="btn-install-app" class="btn accent full-width hidden" type="button">📱 App jaisa Install Karo</button>
+        </div>
+
         <div class="search-row">
           <input id="dm-input" type="text" placeholder="Message likho..." maxlength="240" />
           <button id="btn-send-dm" class="btn primary">Send</button>
