@@ -235,6 +235,7 @@ function writeStoreToDb(targetStore) {
     upsertKv.run('directMessages', JSON.stringify(targetStore.directMessages || {}));
     upsertKv.run('promoCodes', JSON.stringify(targetStore.promoCodes || INITIAL_STORE.promoCodes));
 
+    db.exec('DELETE FROM users');
     const upsertUser = db.prepare('INSERT OR REPLACE INTO users (uid, username, data) VALUES (?, ?, ?)');
     for (const user of Object.values(targetStore.users)) {
       upsertUser.run(user.uid, user.username || null, JSON.stringify(user));

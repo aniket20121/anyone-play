@@ -23,12 +23,18 @@ async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
 
-  const res = await fetch(`/api${path}`, {
-    ...options,
-    headers,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
-  const data = await res.json();
+  let res;
+  try {
+    res = await fetch(`/api${path}`, {
+      ...options,
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new Error('Server se connect nahi ho raha — server jag raha ho sakta hai, 30 second ruk kar dobara try karein.');
+  }
+  const data = await res.json().catch(() => null);
+  if (!data) throw new Error('Server jag raha hai — 30 second ruk kar dobara try karein.');
   if (!res.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
@@ -176,7 +182,7 @@ function bindGate() {
   };
   document.getElementById('gate-form').onsubmit = async (e) => {
     e.preventDefault();
-    const username = document.getElementById('gate-username').value.trim();
+    const username = document.getElementById('gate-username').value.trim().toLowerCase().replace(/\s+/g, '');
     const password = document.getElementById('gate-password').value;
     const confirmPassword = document.getElementById('gate-confirm').value;
     const name = document.getElementById('gate-name').value.trim();
@@ -229,9 +235,9 @@ async function enterGame({ user, settings, token }) {
   if (gameStarted) { syncHeader(); return; }
   gameStarted = true;
 
-  const [giftRes, rtcRes] = await Promise.all([api('/gifts'), api('/rtc/config')]);
-  state.gifts = giftRes.gifts;
-  state.iceServers = rtcRes.iceServers || state.iceServers;
+  const [giftRes, rtcRes] = await Promise.allSettled([api('/gifts'), api('/rtc/config')]);
+  if (giftRes.status === 'fulfilled') state.gifts = giftRes.value.gifts;
+  if (rtcRes.status === 'fulfilled') state.iceServers = rtcRes.value.iceServers || state.iceServers;
 
   syncHeader();
   socket.emit('auth:online', { uid: state.user.uid, token: state.token });

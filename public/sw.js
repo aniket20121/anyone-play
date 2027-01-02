@@ -1,5 +1,5 @@
-const CACHE_NAME = 'anyone-play-v3';
-const SHELL_ASSETS = ['/', '/styles.css', '/manifest.json', '/icon.svg', '/js/studio3d.js', '/js/app.js', '/js/games.js'];
+const CACHE_NAME = 'anyone-play-v4';
+const SHELL_ASSETS = ['/', '/styles.css?v=4', '/manifest.json', '/icon.svg', '/js/studio3d.js?v=4', '/js/app.js?v=4', '/js/games.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -77,6 +77,9 @@ function rateLimit(key, max, windowMs) {
   };
 }
 const authRateLimit = rateLimit('auth', 30, 5 * 60 * 1000);
+const registerRateLimit = rateLimit('register', 30, 5 * 60 * 1000);
+const loginRateLimit = rateLimit('login', 30, 5 * 60 * 1000);
+const sessionRateLimit = rateLimit('session', 120, 5 * 60 * 1000);
 
 function todayIST() {
   return new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -106,7 +109,7 @@ export function createApiRouter(io) {
   // Login gate: this only resumes a registered account session (and saves
   // profile edits). It never creates a guest ID — new players must use
   // /auth/register, existing players /auth/login.
-  router.post('/auth/session', authRateLimit, (req, res) => {
+  router.post('/auth/session', sessionRateLimit, (req, res) => {
     const { uid, name, avatar, color, bio } = req.body || {};
     const decoded = verifySessionToken(bearerToken(req));
     const user = decoded && store.users[decoded.uid] ? store.users[decoded.uid] : null;
@@ -124,11 +127,11 @@ export function createApiRouter(io) {
     res.json({ user: getPublicUser(user), settings: getPublicSettings(), token });
   });
 
-  router.post('/auth/register', authRateLimit, (req, res) => {
+  router.post('/auth/register', registerRateLimit, (req, res) => {
     const { username, password, confirmPassword, name, avatar } = req.body || {};
     const cleanUser = String(username || '').trim().toLowerCase();
-    if (!/^[a-z0-9_.]{3,24}$/.test(cleanUser)) {
-      return res.status(400).json({ error: 'Username 3-24 characters ka ho — sirf letters, numbers, dot ya underscore.' });
+    if (!/^[a-z0-9_.@]{3,32}$/.test(cleanUser)) {
+      return res.status(400).json({ error: 'Username 3-32 characters ka ho — letters, numbers, dot, underscore ya email chalega (space nahi).' });
     }
     if (String(password || '').length < 8) {
       return res.status(400).json({ error: 'Password kam se kam 8 characters ka rakhein.' });
@@ -138,7 +141,7 @@ export function createApiRouter(io) {
     }
     const taken = Object.values(store.users).some((u) => u.username === cleanUser);
     if (taken) {
-      return res.status(409).json({ error: 'Ye username pehle se registered hai.' });
+      return res.status(409).json({ error: 'Ye username pehle se registered hai — upar Login tab se login karein, ya doosra username chunein.' });
     }
     const user = createUser({
       name: name || cleanUser,
@@ -150,7 +153,7 @@ export function createApiRouter(io) {
     res.json({ user: getPublicUser(user), settings: getPublicSettings(), token });
   });
 
-  router.post('/auth/login', authRateLimit, (req, res) => {
+  router.post('/auth/login', loginRateLimit, (req, res) => {
     const { username, password } = req.body || {};
     const cleanUser = String(username || '').trim().toLowerCase();
     const user = Object.values(store.users).find((u) => u.username === cleanUser);

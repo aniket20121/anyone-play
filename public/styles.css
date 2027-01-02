@@ -1272,3 +1272,15 @@ h1, h2, h3, .brand h1, .game-name, .room-item-title, .login-brand h1, .luxury-ti
     display: none !important;
   }
 }
+
+/* Register fix 2027-01-02: login gate must scroll on short phones so the
+   Create Account form + submit button are never cut off. */
+.login-gate{overflow:visible;min-height:100dvh}
+@media (max-height:760px){
+  .login-gate{align-items:flex-start;padding:12px 14px}
+  .login-card{padding:18px 18px}
+  .login-brand{margin-bottom:10px}
+  .login-brand .brand-logo{font-size:1.8rem}
+  .login-brand h1{font-size:1.6rem}
+  .gate-features{display:none}
+}
