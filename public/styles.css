@@ -921,3 +921,354 @@ body::after{content:"♪   ♫      ♪        ♫   ♪      ♫        ♪   �
 .invite-code-row strong{color:#e6c87a;letter-spacing:.06em;font-size:1.05rem}
 #btn-install-app{margin-top:12px;min-height:48px}
 @media (prefers-reduced-motion:reduce){.invite-card{animation:none!important}}
+
+
+/* ===== PORTFOLIO 3D KINETIC NEON STUDIO THEME (Hype Neon Red + Blue + 3D Slabs) ===== */
+:root {
+  --bg: #03040a;
+  --bg-grad:
+    radial-gradient(56rem 34rem at 85% 10%, rgba(255, 10, 55, 0.16), transparent 60%),
+    radial-gradient(48rem 32rem at 15% 65%, rgba(0, 153, 255, 0.16), transparent 60%),
+    #03040a;
+  --surface: rgba(10, 14, 28, 0.68);
+  --surface-solid: #080c1a;
+  --surface-2: rgba(14, 20, 42, 0.78);
+  --border: rgba(255, 255, 255, 0.18);
+  --text: #f7f9ff;
+  --muted: #b6c0db;
+  --primary: #ff0a37;
+  --primary-2: #0099ff;
+  --primary-glow: rgba(255, 10, 55, 0.45);
+  --accent: #0099ff;
+  --gold: #3bc4ff;
+  --gold-soft: #3bc4ff;
+  --green: #34d399;
+  --red: #ff0a37;
+}
+
+body.theme-midnight {
+  --surface: rgba(16, 12, 34, 0.74);
+  --primary: #ff2e55;
+  --primary-2: #3bc4ff;
+  --gold: #ff2e55;
+  --gold-soft: #ff5c7c;
+}
+
+/* Remove old dancing music notes / gold orbs so the real 3D WebGL studio shines cleanly */
+body::before,
+body::after,
+.login-gate::before,
+.app-shell::before {
+  content: none !important;
+  display: none !important;
+  animation: none !important;
+}
+
+body {
+  background: var(--bg);
+  font-family: 'Inter', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+#studio-3d-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--bg-grad);
+}
+
+#studio-3d-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#studio-cursor-halo {
+  display: none;
+}
+
+@media (pointer: fine) {
+  #studio-cursor-halo {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 90;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(0, 153, 255, 0.75);
+    box-shadow: 0 0 22px rgba(255, 10, 55, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    will-change: transform;
+  }
+}
+
+.login-gate,
+.app-shell {
+  position: relative;
+  z-index: 2;
+  background: rgba(5, 8, 18, 0.48) !important;
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border-inline: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 32px 80px rgba(0, 0, 0, 0.78),
+    0 0 50px rgba(0, 153, 255, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.topbar,
+.room-header,
+.room-footer,
+.soundboard-bar {
+  background: rgba(5, 8, 18, 0.82) !important;
+  backdrop-filter: blur(20px) saturate(170%);
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.room-view {
+  background: rgba(4, 6, 14, 0.76) !important;
+  backdrop-filter: blur(20px);
+}
+.room-view.room-mood-sakura { background: radial-gradient(circle at top, rgba(255, 10, 55, 0.24), rgba(4, 6, 14, 0.82)) !important; }
+.room-view.room-mood-lavender { background: radial-gradient(circle at top, rgba(99, 102, 241, 0.24), rgba(4, 6, 14, 0.82)) !important; }
+.room-view.room-mood-neon { background: radial-gradient(circle at top, rgba(0, 153, 255, 0.28), rgba(4, 6, 14, 0.82)) !important; }
+.room-view.room-mood-starlight { background: radial-gradient(circle at top, rgba(59, 196, 255, 0.22), rgba(4, 6, 14, 0.82)) !important; }
+
+/* Headings & Kinetic 3D Typography */
+h1, h2, h3, .brand h1, .game-name, .room-item-title, .login-brand h1, .luxury-title, .invite-head {
+  font-family: 'Syne', 'Inter', 'Noto Sans Devanagari', sans-serif !important;
+  letter-spacing: -0.02em;
+}
+
+.brand h1,
+.login-brand h1 {
+  background: linear-gradient(92deg, #ff0a37 0%, #ff4d6d 24%, #ffffff 50%, #3bc4ff 76%, #0099ff 100%) !important;
+  background-size: 230% 100% !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  filter: drop-shadow(0 0 16px rgba(255, 10, 55, 0.35)) drop-shadow(0 0 22px rgba(0, 153, 255, 0.3));
+  animation: studioPlasma 4.2s linear infinite !important;
+}
+
+.studio-kinetic-title {
+  perspective: 900px;
+}
+
+.studio-kinetic-title .hw {
+  display: inline-block;
+  transform-origin: 50% 80%;
+  animation: studioWordIn 0.85s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--wi, 0) * 90ms + 80ms);
+}
+
+@keyframes studioWordIn {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) rotateX(-65deg) scale(0.92);
+    filter: blur(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) rotateX(0deg) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes studioPlasma {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 230% 50%; }
+}
+
+.section-title {
+  color: #3bc4ff !important;
+  font-family: 'JetBrains Mono', monospace !important;
+  letter-spacing: 0.14em !important;
+  text-shadow: 0 0 12px rgba(0, 153, 255, 0.4);
+}
+
+/* 3D Beveled Obsidian-Glass Slabs for every Card, Room, Modal & Seat */
+.card,
+.room-item,
+.login-card,
+.modal-card,
+.hero-banner,
+.invite-card,
+.seat-box,
+.bottom-nav,
+.streak-day,
+.gift-item {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(10, 14, 30, 0.78) 42%, rgba(4, 6, 14, 0.92) 100%) !important;
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  border-top-color: rgba(255, 255, 255, 0.34) !important;
+  border-left-color: rgba(255, 255, 255, 0.24) !important;
+  box-shadow:
+    0 22px 48px -12px rgba(0, 0, 0, 0.8),
+    0 4px 0 0 rgba(0, 153, 255, 0.16),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.55) !important;
+  transform-style: preserve-3d;
+}
+
+.card,
+.room-item {
+  transform: perspective(950px) rotateX(calc(var(--scroll-vel, 0) * 4deg));
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.24s ease;
+}
+
+.room-item:hover,
+.seat-box:hover {
+  transform: perspective(900px) translateY(-4px) rotateX(2.5deg);
+  border-color: #0099ff !important;
+  box-shadow:
+    0 26px 54px -10px rgba(0, 0, 0, 0.85),
+    0 0 26px rgba(0, 153, 255, 0.28) !important;
+}
+
+/* 3D Game Cards with Neon Red / Neon Blue Accents */
+.quick-grid {
+  perspective: 1100px;
+}
+
+.game-card {
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-top-color: rgba(255, 255, 255, 0.4) !important;
+  box-shadow:
+    0 20px 44px -10px rgba(0, 0, 0, 0.82),
+    0 4px 0 0 rgba(255, 10, 55, 0.22),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.26) !important;
+  transform: perspective(950px) rotateX(calc(var(--scroll-vel, 0) * 5deg));
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease, border-color 0.2s ease !important;
+}
+
+.game-card:nth-child(odd) {
+  background: linear-gradient(148deg, rgba(255, 10, 55, 0.34), rgba(10, 14, 30, 0.88) 65%) !important;
+}
+
+.game-card:nth-child(even) {
+  background: linear-gradient(148deg, rgba(0, 153, 255, 0.34), rgba(10, 14, 30, 0.88) 65%) !important;
+}
+
+.game-card:hover {
+  transform: perspective(900px) translateY(-6px) rotateX(3.5deg) !important;
+  border-color: #3bc4ff !important;
+  box-shadow:
+    0 28px 60px -10px rgba(0, 0, 0, 0.88),
+    0 0 30px rgba(0, 153, 255, 0.38),
+    0 0 18px rgba(255, 10, 55, 0.25) !important;
+}
+
+/* Primary Buttons: Hype Neon Red -> Neon Blue */
+.btn.primary,
+.btn.accent,
+#gate-submit,
+.login-tab.active {
+  background: linear-gradient(100deg, #ff0a37 0%, #ff2e55 46%, #0099ff 100%) !important;
+  background-size: 165% 100% !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  box-shadow:
+    0 12px 30px rgba(255, 10, 55, 0.38),
+    0 4px 16px rgba(0, 153, 255, 0.28),
+    inset 0 1px 1px rgba(255, 255, 255, 0.35) !important;
+  animation: none !important;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background-position 0.3s ease !important;
+}
+
+.btn.primary:hover,
+.btn.accent:hover,
+#gate-submit:hover {
+  transform: translateY(-2px);
+  background-position: 100% 0 !important;
+  box-shadow:
+    0 16px 38px rgba(255, 10, 55, 0.5),
+    0 6px 24px rgba(0, 153, 255, 0.42) !important;
+}
+
+.btn.secondary {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.08), rgba(8, 12, 26, 0.84)) !important;
+  border: 1px solid rgba(0, 153, 255, 0.42) !important;
+  color: #f7f9ff !important;
+}
+
+.studio-3d-pill {
+  font-family: 'JetBrains Mono', monospace !important;
+  font-size: 0.7rem !important;
+  border-color: rgba(0, 153, 255, 0.58) !important;
+  color: #3bc4ff !important;
+}
+
+.pill {
+  background: rgba(8, 12, 26, 0.85) !important;
+  border: 1px solid rgba(0, 153, 255, 0.45) !important;
+  color: #f7f9ff !important;
+}
+
+.nav-btn.active {
+  background: linear-gradient(96deg, rgba(255, 10, 55, 0.3), rgba(0, 153, 255, 0.3)) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 0 0 1px rgba(0, 153, 255, 0.65) !important;
+  animation: none !important;
+}
+
+.seat-box.speaking {
+  border-color: #0099ff !important;
+  box-shadow: 0 0 22px rgba(0, 153, 255, 0.55) !important;
+}
+
+.seat-box.speaking .seat-avatar {
+  box-shadow: 0 0 0 3px rgba(255, 10, 55, 0.55), 0 0 22px rgba(0, 153, 255, 0.75) !important;
+}
+
+#btn-mic-toggle {
+  background: linear-gradient(100deg, #ff0a37, #0099ff) !important;
+  color: #ffffff !important;
+  animation: none !important;
+}
+
+#btn-mic-toggle.mic-on {
+  background: linear-gradient(100deg, #0099ff, #34d399) !important;
+}
+
+.global-marquee,
+.gift-banner {
+  background: linear-gradient(96deg, #ff0a37, #0099ff) !important;
+  color: #ffffff !important;
+}
+
+.invite-head {
+  color: #3bc4ff !important;
+}
+
+.invite-code-row strong {
+  color: #ff385c !important;
+}
+
+.toast {
+  background: rgba(8, 12, 26, 0.96) !important;
+  border-color: #0099ff !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand h1,
+  .login-brand h1,
+  .studio-kinetic-title .hw {
+    animation: none !important;
+  }
+
+  .card,
+  .room-item,
+  .game-card {
+    transform: none !important;
+    transition: none !important;
+  }
+
+  #studio-cursor-halo {
+    display: none !important;
+  }
+}

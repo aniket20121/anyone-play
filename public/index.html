@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Anyone Play — Voice Party & Mini-Games</title>
-  <meta name="theme-color" content="#101210" />
+  <meta name="theme-color" content="#03040a" />
   <meta name="description" content="Anyone Play — doston ke saath live voice rooms me 10 mini-games khelo! Account banao, room join karo, party shuru karo." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Anyone Play" />
@@ -21,18 +21,23 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Inter:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=JetBrains+Mono:wght@500;700&family=Inter:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="stylesheet" href="/styles.css" />
   <script src="/socket.io/socket.io.js"></script>
 </head>
 <body>
+  <div id="studio-3d-wrap" aria-hidden="true"></div>
+  <div id="studio-cursor-halo" aria-hidden="true"></div>
   <!-- LOGIN GATE: game opens only after login / account creation -->
   <div id="login-gate" class="login-gate">
     <div class="login-card">
+      <div style="display:flex;justify-content:flex-end;margin-bottom:6px;">
+        <button id="btn-toggle-3d-gate" class="btn tiny secondary studio-3d-pill" type="button" title="Toggle 3D Graphics">3D: Ultra</button>
+      </div>
       <div class="login-brand"><span class="brand-logo">🎧</span>
-        <h1>Anyone Play</h1>
-        <p class="muted">Voice Party &amp; 10 Mini-Games</p>
+        <h1 class="studio-kinetic-title"><span class="hw" style="--wi:0">Anyone</span> <span class="hw hw-accent" style="--wi:1">Play</span></h1>
+        <p class="muted">3D Neon Voice Party &amp; 10 Mini-Games</p>
       </div>
       <div class="login-tabs" role="tablist">
         <button id="gate-tab-login" class="login-tab active" type="button">Login</button>
@@ -82,6 +87,7 @@
         </div>
       </div>
       <div class="wallet-bar">
+        <button id="btn-toggle-3d" class="btn tiny secondary studio-3d-pill" title="Toggle 3D Graphics">3D: Ultra</button>
         <button id="btn-toggle-theme" class="btn tiny secondary" title="Switch Theme">🌸</button>
         <button id="btn-open-shop-top" class="pill coin-pill" style="cursor:pointer;color:white;">🪙 <strong id="header-coins">0</strong> +</button>
         <span class="pill diamond-pill">💎 <strong id="header-diamonds">0</strong></span>
@@ -574,6 +580,7 @@
     <div id="audio-container" class="hidden"></div>
   </div>
 
+  <script type="module" src="/js/studio3d.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>
